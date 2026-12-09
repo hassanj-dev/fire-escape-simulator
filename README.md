@@ -1,2 +1,5 @@
-# fire-escape-simulator-3d
-A 3D fire escape simulation game developed using Unreal Engine and C++, applying Object-Oriented Programming (OOP) principles.
+﻿# Fire Escape Simulator
+A simple 3D fire escape game made in C++ with raylib, using Object-Oriented Programming (Encapsulation, Abstraction, Inheritance, Polymorphism).
+
+## Build (Windows, raylib installer / w64devkit)
+g++ src/*.cpp -o FireEscape.exe -lraylib -lopengl32 -lgdi32 -lwinmm
