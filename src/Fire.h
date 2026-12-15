@@ -1,25 +1,22 @@
- // Fire.h
-// Owner: Abdullah
-// Pillars: Inheritance (Entity se), Encapsulation (cells private hain)
+// Fire.h
+// Pillar: Polymorphism (Entity ka bachay)
 #pragma once
 #include "Entity.h"
-#include <vector>
 
 class Fire : public Entity {
 private:
-    int width;
-    int height;
-    std::vector<std::vector<bool>> cells;  // true = cell jal rahi hai
-    float spreadTimer;
-    float spreadInterval;                  // jaise 3.0 second
+    float size;                 // aag ki chaurai (x aur z), waqt ke saath barhti hai
+    float maxSize;
+    float growthPerSecond;
+    float damagePerSecond;
+
+    float Height() const;       // aag ki unchai size ke hisaab se
 
 public:
-    Fire(int w, int h);
+    Fire(Vector3 pos, float startSize = 1.0f);
 
-    void Update(float dt) override;
+    void Update(float dt) override;                        // aag phailti hai
     void Draw() override;
-
-    void Ignite(int x, int z);             // map se start cells ke liye
-    bool IsOnFire(Vector3 pos) const;      // is jagah aag hai?
-    void Extinguish(Vector3 pos);          // Najam ke extinguisher ke liye
+    BoundingBox GetBounds() const override;
+    void InteractWith(Player& player, float dt) override;  // player takraye to damage
 };

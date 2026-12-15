@@ -1,29 +1,43 @@
 // Fire.cpp
-// Owner: Abdullah
 #include "Fire.h"
+#include "Player.h"
 
-Fire::Fire(int w, int h)
-    : width(w), height(h),
-      cells(h, std::vector<bool>(w, false)),
-      spreadTimer(0.0f), spreadInterval(3.0f) {}
+Fire::Fire(Vector3 pos, float startSize)
+    : size(startSize), maxSize(4.0f), growthPerSecond(0.25f), damagePerSecond(20.0f)
+{
+    position = { pos.x, 0.0f, pos.z };     // aag zameen par tikti hai (y = 0)
+}
+
+float Fire::Height() const {
+    return size * 0.8f;
+}
 
 void Fire::Update(float dt) {
-    // TODO Day 3: timer badhao, interval par padosi cells jalao
+    // Timer ki tarah: har frame dt jorte hain, to aag dheere dheere phailti hai
+    size += growthPerSecond * dt;
+    if (size > maxSize) size = maxSize;
 }
 
 void Fire::Draw() {
-    // TODO Day 3: jalti cells laal/narangi draw karo
+    float h = Height();
+    Vector3 center = { position.x, h / 2.0f, position.z };
+    DrawCube(center, size, h, size, ORANGE);
+    DrawCubeWires(center, size, h, size, RED);
+
+    // Andar ka chhota laal hissa, taake aag jaisi lage
+    DrawCube({ position.x, h * 0.3f, position.z }, size * 0.6f, h * 0.6f, size * 0.6f, RED);
 }
 
-void Fire::Ignite(int x, int z) {
-    // TODO Day 3
+BoundingBox Fire::GetBounds() const {
+    float half = size / 2.0f;
+    return {
+        { position.x - half, 0.0f,     position.z - half },
+        { position.x + half, Height(), position.z + half }
+    };
 }
 
-bool Fire::IsOnFire(Vector3 pos) const {
-    // TODO Day 3
-    return false;
-}
-
-void Fire::Extinguish(Vector3 pos) {
-    // TODO Day 4
+void Fire::InteractWith(Player& player, float dt) {
+    if (CheckCollisionBoxes(GetBounds(), player.GetBounds())) {
+        player.TakeDamage(damagePerSecond * dt);   // damage har second ke hisaab se
+    }
 }

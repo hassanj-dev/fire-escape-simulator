@@ -18,6 +18,9 @@ public:
     void Draw() override;               // cube
     BoundingBox GetBounds() const override;
 
+    // Position: Game deewar se takrao ke baad player ko wapas rakhne ke liye istemal karti hai
+    void SetPosition(Vector3 newPosition);
+
     // Health: getter/setter
     float GetHealth() const;
     float GetMaxHealth() const;

@@ -15,7 +15,7 @@ void Player::Update(float dt) {
     if (IsKeyDown(KEY_S)) move.z += 1.0f;
     if (IsKeyDown(KEY_A)) move.x -= 1.0f;
     if (IsKeyDown(KEY_D)) move.x += 1.0f;
-    // TODO Phase 2: stop walking through Building walls
+    // Deewaron se takrao Game::MovePlayer mein handle hota hai (Phase 4)
     position.x += move.x * speed * dt;
     position.z += move.z * speed * dt;
 }
@@ -31,6 +31,11 @@ BoundingBox Player::GetBounds() const {
         { position.x - 0.5f, position.y - 0.5f, position.z - 0.5f },   // min
         { position.x + 0.5f, position.y + 0.5f, position.z + 0.5f }    // max
     };
+}
+
+// ---------- Position ----------
+void Player::SetPosition(Vector3 newPosition) {
+    position = newPosition;
 }
 
 // ---------- Health ----------

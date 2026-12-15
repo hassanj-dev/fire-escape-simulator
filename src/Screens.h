@@ -1,9 +1,10 @@
 // Screens.h
-// Phase 3: Menu / Win / Lose screens (sirf drawing, koi game logic nahi)
 #pragma once
 
+enum class ScreenAction { None, Play, Retry, Menu, Quit };
+
 namespace Screens {
-    void DrawMenu();
-    void DrawWin();
-    void DrawLose();
+    ScreenAction DrawMenu();
+    ScreenAction DrawWin(int score, int highScore, bool newRecord);
+    ScreenAction DrawLose();
 }
