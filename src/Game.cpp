@@ -2,20 +2,32 @@
 // Phase 3: Game class + State Machine
 // Phase 4: Building (composition) aur deewaron se takrao
 // Phase 5: Polymorphism (Fire, NPC ek hi loop se)
+// Phase 6: Items (FirstAidKit, FireExtinguisher)
+// Phase 7: HUD, ScoreManager (highscore.txt), countdown timer
+// Phase 8: asal jeet/haar, placeholder keys sirf DEBUG mein
 #include "Game.h"
 #include "Screens.h"
 #include "Fire.h"
 #include "NPC.h"
+#include "FirstAidKit.h"
+#include "FireExtinguisher.h"
+#include <algorithm>
+#include <string>
 
-static const int SCREEN_WIDTH  = 1000;
-static const int SCREEN_HEIGHT = 700;
+static const int   SCREEN_WIDTH   = 1000;
+static const int   SCREEN_HEIGHT  = 700;
 static const float FIRE_SPAWN_EVERY = 8.0f;   // seconds
+static const float PICKUP_RADIUS    = 1.0f;   // itne qareeb aane par item chhu liya
+static const float GAME_TIME        = 90.0f;  // seconds, khatam to LOSE
+
+// true karne par testing ke liye cheat keys chalti hain: H (damage), 1 (foran jeet), 2 (foran haar)
+static const bool  DEBUG_KEYS       = false;
 
 // Member initializer list ka order wohi hona chahiye jo Game.h mein declaration ka order hai
 Game::Game()
     : state(GameState::MENU), running(true), player(), building(), camera(),
-      entities(), fireSpawnTimer(0.0f),
-      score(0), highScore(0), newRecord(false), skipScreenInput(false)
+      entities(), fireSpawnTimer(0.0f), items(), held(),
+      scores(), hud(), timeLeft(GAME_TIME), skipScreenInput(false)
 {
     InitWindow(SCREEN_WIDTH, SCREEN_HEIGHT, "Fire Escape Simulator");
     SetTargetFPS(60);
@@ -31,8 +43,7 @@ Game::Game()
 
 Game::~Game() {
     CloseWindow();
-    // entities ka vector yahan khud khatam hota hai, aur us ke saath har unique_ptr
-    // apna Fire / NPC delete kar deta hai. Hamein koi delete likhna nahi paray ga.
+    // items, held aur entities apne aap khatam hote hain, unique_ptr har object delete karta hai.
 }
 
 // ---------------------------------------------------------------------
@@ -76,7 +87,7 @@ void Game::Draw() {
             DrawPlaying();
             break;
         case GameState::WIN:
-            action = Screens::DrawWin(score, highScore, newRecord);
+            action = Screens::DrawWin(scores.GetScore(), scores.GetHighScore(), scores.IsNewRecord());
             break;
         case GameState::LOSE:
             action = Screens::DrawLose();
@@ -112,18 +123,24 @@ void Game::Draw() {
 
 void Game::StartNewGame() {
     player.Reset();              // health aur position wapas shuru ki
-    score          = 0;
-    newRecord      = false;
+    scores.Reset();
+    timeLeft       = GAME_TIME;
     fireSpawnTimer = 0.0f;
 
-    // Pichli game ke saare Fire / NPC hata do (unique_ptr khud delete kar dete hain)
+    // Pichli game ka sab kuch hata do (unique_ptr khud delete kar dete hain)
+    held.reset();
+    items.clear();
     entities.clear();
 
-    // Shuru ki entities. make_unique<Fire>(...) ek Fire bana kar unique_ptr<Fire> deta hai,
-    // jo push_back mein unique_ptr<Entity> ban jata hai.
+    // Shuru ki entities
     entities.push_back(std::make_unique<Fire>(Vector3{ -6.0f, 0.0f,  5.0f }));
     entities.push_back(std::make_unique<Fire>(Vector3{  7.0f, 0.0f, -6.0f }));
-    entities.push_back(std::make_unique<NPC>(Vector3{ 7.0f, 0.5f, 6.0f }, &player));
+    entities.push_back(std::make_unique<NPC>(Vector3{ 7.0f, 0.5f, -1.0f }, &player, &building));
+
+    // Shuru ke items. Extinguisher ko entities ka reference diya jata hai (& wala, pointer nahi).
+    items.push_back(std::make_unique<FirstAidKit>(Vector3{ 7.0f, 0.0f, 6.0f }));
+    items.push_back(std::make_unique<FirstAidKit>(Vector3{ -6.0f, 0.0f, -6.0f }));
+    items.push_back(std::make_unique<FireExtinguisher>(Vector3{ 2.0f, 0.0f, 3.0f }, entities));
 }
 
 // ---------------------------------------------------------------------
@@ -132,38 +149,109 @@ void Game::StartNewGame() {
 void Game::UpdatePlaying(float dt) {
     MovePlayer(dt);              // WASD, deewaron ke saath
 
-    // POLYMORPHISM: ek hi loop. e ek Entity pointer hai, lekin Update() ke waqt
-    // C++ dekhta hai ke asal object Fire hai ya NPC, aur usi ka Update chalata hai.
+    // POLYMORPHISM: ek hi loop, har entity apna kaam kare
     for (auto& e : entities) {
         e->Update(dt);
         e->InteractWith(player, dt);     // Fire damage karti hai, NPC kuch nahi karta
     }
 
-    // Har kuch seconds baad nayi aag. (Loop ke andar push_back nahi karte, kyunke
-    // loop chalte hue vector ko barhane se iterators kharab ho jate hain.)
+    UpdateItems();               // uthao aur E se use karo
+    RemoveFinished();            // bujhi aag aur use ho chuke items hatao
+
+    // Har kuch seconds baad nayi aag
     fireSpawnTimer += dt;
     if (fireSpawnTimer >= FIRE_SPAWN_EVERY) {
         fireSpawnTimer = 0.0f;
         SpawnFire();
     }
 
-    // Placeholder keys (baad mein asal game logic aayegi)
-    if (IsKeyPressed(KEY_ONE)) {
-        // Placeholder score: bachi hui health ke hisaab se
-        score     = (int)player.GetHealth() * 10;
-        newRecord = score > highScore;     // sirf ek dafa, win mein dakhil hote waqt
-        if (newRecord) highScore = score;
-        state = GameState::WIN;
-    }
-    if (IsKeyPressed(KEY_TWO)) state = GameState::LOSE;
-    if (IsKeyPressed(KEY_H))   player.TakeDamage(25.0f);   // health sirf function se badalti hai
+    // Countdown timer
+    timeLeft -= dt;
+    if (timeLeft < 0.0f) timeLeft = 0.0f;
 
-    if (player.IsDead())       state = GameState::LOSE;
+    // Natija. Tarteeb zaroori hai: pehle haar (health 0), phir jeet, phir waqt khatam.
+    if (player.IsDead()) {
+        state = GameState::LOSE;
+    } else if (CheckWin()) {
+        scores.RecordWin(player.GetHealth(), timeLeft);   // score nikalta hai, record ho to file mein save
+        state = GameState::WIN;
+    } else if (timeLeft <= 0.0f) {
+        state = GameState::LOSE;
+    }
+
+    // Testing ke liye cheat keys (DEBUG_KEYS = true karein)
+    if (DEBUG_KEYS) {
+        if (IsKeyPressed(KEY_H))   player.TakeDamage(25.0f);
+        if (IsKeyPressed(KEY_ONE)) {
+            scores.RecordWin(player.GetHealth(), timeLeft);
+            state = GameState::WIN;
+        }
+        if (IsKeyPressed(KEY_TWO)) state = GameState::LOSE;
+    }
 
     if (IsKeyPressed(KEY_ESCAPE)) {
         state = GameState::MENU;
         skipScreenInput = true;
     }
+}
+
+void Game::UpdateItems() {
+    Vector3 p = player.GetPosition();
+
+    // 1) Zameen par pade items: player ne chhua?
+    for (size_t i = 0; i < items.size(); i++) {
+        Item& item = *items[i];            // REFERENCE: item hamesha maujood hai, nullptr nahi ho sakta
+
+        if (item.IsUsed()) continue;
+
+        Vector3 q = item.GetPosition();
+        float dx = q.x - p.x;
+        float dz = q.z - p.z;
+        if (dx * dx + dz * dz > PICKUP_RADIUS * PICKUP_RADIUS) continue;   // door hai
+
+        if (item.UsedOnPickup()) {
+            item.Use(player);              // FirstAidKit: foran health barhao
+        } else if (!held) {                // haath khali hai? (khali unique_ptr = false)
+            held = std::move(items[i]);    // malikiyat zameen ki list se haath mein
+            items.erase(items.begin() + i);
+            break;                         // vector badal gaya, loop yahin band
+        }
+    }
+
+    // 2) Haath wala item E se chalao. Kaun sa item hai, Game ko nahi pata (polymorphism)
+    if (held && IsKeyPressed(KEY_E)) {
+        held->Use(player);
+    }
+}
+
+// Jeet: player exit mein ho, aur jin entities ko bachana zaroori hai (NPC) wo bhi.
+// Game ko nahi pata ke wo NPC hai, wo sirf NeedsRescue() poochta hai (polymorphism).
+bool Game::CheckWin() const {
+    if (!building.IsInExit(player.GetPosition())) return false;
+
+    for (const auto& e : entities) {
+        if (e->NeedsRescue() && !building.IsInExit(e->GetPosition())) {
+            return false;                  // koi bachana wala abhi bahar hai
+        }
+    }
+    return true;
+}
+
+void Game::RemoveFinished() {
+    // Khatam charges wala item haath se hata do
+    if (held && held->IsUsed()) held.reset();
+
+    // erase-remove: lambda ek chhota naam-bina function hai jo har element par "shart" lagata hai.
+    // remove_if pehle "hatane wale" elements ko aakhir mein dhakel deta hai, erase unhein kaat deta hai.
+    items.erase(
+        std::remove_if(items.begin(), items.end(),
+                       [](const std::unique_ptr<Item>& i) { return i->IsUsed(); }),
+        items.end());
+
+    entities.erase(
+        std::remove_if(entities.begin(), entities.end(),
+                       [](const std::unique_ptr<Entity>& e) { return e->IsRemoved(); }),
+        entities.end());
 }
 
 void Game::SpawnFire() {
@@ -208,14 +296,22 @@ void Game::MovePlayer(float dt) {
 void Game::DrawPlaying() {
     BeginMode3D(camera);
         building.Draw();
+        for (auto& item : items) {
+            item->Draw();                      // FirstAidKit ya FireExtinguisher, apni tarah
+        }
         for (auto& e : entities) {
-            e->Draw();                         // Fire ya NPC, jo bhi hai wo apni tarah draw hota hai
+            e->Draw();                         // Fire ya NPC, apni tarah
         }
         player.Draw();
     EndMode3D();
 
-    DrawText("WASD: move   H: damage   1: win   2: lose   ESC: menu", 10, 10, 20, DARKGRAY);
-    DrawText(TextFormat("Health: %.0f / %.0f", player.GetHealth(), player.GetMaxHealth()),
-             10, 40, 20, MAROON);
-    DrawText(TextFormat("Entities: %d", (int)entities.size()), 10, 70, 20, DARKGRAY);
+    std::string holding = held ? "Holding: " + held->Describe() + "   [E] use"
+                               : "Holding: nothing";
+
+    // HUD ko player aur scores sirf parhne ke liye milte hain (const reference)
+    hud.Draw(player, scores, timeLeft, holding);
+
+    if (DEBUG_KEYS) {
+        DrawText("[DEBUG] H: damage   1: win   2: lose", 10, 70, 18, MAROON);
+    }
 }
