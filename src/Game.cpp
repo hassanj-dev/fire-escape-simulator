@@ -5,7 +5,7 @@
 // Phase 6: Items (FirstAidKit, FireExtinguisher)
 // Phase 7: HUD, ScoreManager (highscore.txt), countdown timer
 // Phase 8: asal jeet/haar, placeholder keys sirf DEBUG mein
-// Phase 9: kai NPC (alag speed/range) aur rescued counter
+// Phase 9: kai NPC, rescued counter, naqsha file se, camera player ke saath
 #include "Game.h"
 #include "Screens.h"
 #include "Fire.h"
@@ -19,7 +19,11 @@ static const int   SCREEN_WIDTH   = 1000;
 static const int   SCREEN_HEIGHT  = 700;
 static const float FIRE_SPAWN_EVERY = 8.0f;   // seconds
 static const float PICKUP_RADIUS    = 1.0f;   // itne qareeb aane par item chhu liya
-static const float GAME_TIME        = 90.0f;  // seconds, khatam to LOSE
+static const float GAME_TIME        = 150.0f; // seconds, khatam to LOSE (bara naqsha, zyada waqt)
+
+// Camera player se is faasle par rehta hai (upar aur peechay)
+static const float CAMERA_HEIGHT    = 22.0f;
+static const float CAMERA_BACK      = 14.0f;
 
 // true karne par testing ke liye cheat keys chalti hain: H (damage), 1 (foran jeet), 2 (foran haar)
 static const bool  DEBUG_KEYS       = false;
@@ -34,9 +38,10 @@ Game::Game()
     SetTargetFPS(60);
     SetExitKey(KEY_NULL);        // ESC window band na kare, ESC hum khud sambhalein ge
 
-    // Camera thora door aur upar, taake poori 20x20 building nazar aaye
-    camera.position   = {0.0f, 22.0f, 14.0f};
-    camera.target     = {0.0f, 0.0f, 0.0f};
+    // Camera shuru mein player ki jagah par, phir UpdatePlaying isay player ke saath chalata hai
+    Vector3 start = building.GetPlayerStart();
+    camera.position   = {start.x, CAMERA_HEIGHT, start.z + CAMERA_BACK};
+    camera.target     = {start.x, 0.0f, start.z};
     camera.up         = {0.0f, 1.0f, 0.0f};
     camera.fovy       = 45.0f;
     camera.projection = CAMERA_PERSPECTIVE;
@@ -123,7 +128,8 @@ void Game::Draw() {
 }
 
 void Game::StartNewGame() {
-    player.Reset();              // health aur position wapas shuru ki
+    player.Reset();                                  // health wapas shuru ki
+    player.SetPosition(building.GetPlayerStart());   // shuru ki jagah naqshe (P) se
     scores.Reset();
     timeLeft       = GAME_TIME;
     fireSpawnTimer = 0.0f;
@@ -133,20 +139,27 @@ void Game::StartNewGame() {
     items.clear();
     entities.clear();
 
-    // Shuru ki entities
-    entities.push_back(std::make_unique<Fire>(Vector3{ -6.0f, 0.0f,  5.0f }));
-    entities.push_back(std::make_unique<Fire>(Vector3{  7.0f, 0.0f, -6.0f }));
+    // Shuru ki aag: naqshe ke F
+    for (const Vector3& pos : building.GetFireStarts()) {
+        entities.push_back(std::make_unique<Fire>(pos));
+    }
 
-    // 4 NPC, har ek ki alag speed aur followRange (aakhri do number: speed, followRange)
-    entities.push_back(std::make_unique<NPC>(Vector3{  7.0f, 0.5f, -1.0f }, &player, &building));                // normal (default)
-    entities.push_back(std::make_unique<NPC>(Vector3{ -7.0f, 0.5f, -7.0f }, &player, &building, 3.0f, 5.0f));    // slow, der se dekhta hai
-    entities.push_back(std::make_unique<NPC>(Vector3{  3.0f, 0.5f,  7.0f }, &player, &building, 4.0f, 8.0f));    // tez, jaldi dekhta hai
-    entities.push_back(std::make_unique<NPC>(Vector3{ -2.0f, 0.5f, -4.0f }, &player, &building, 3.5f, 6.0f));
+    // NPC: naqshe ke N. Har ek ki alag speed aur followRange (3 qisam baari baari)
+    int index = 0;
+    for (const Vector3& pos : building.GetNpcStarts()) {
+        float npcSpeed = 3.0f + 0.5f * (float)(index % 3);    // 3.0, 3.5, 4.0
+        float npcRange = 5.0f + 1.5f * (float)(index % 3);    // 5.0, 6.5, 8.0
+        entities.push_back(std::make_unique<NPC>(pos, &player, &building, npcSpeed, npcRange));
+        index++;
+    }
 
-    // Shuru ke items. Extinguisher ko entities ka reference diya jata hai (& wala, pointer nahi).
-    items.push_back(std::make_unique<FirstAidKit>(Vector3{ 7.0f, 0.0f, 6.0f }));
-    items.push_back(std::make_unique<FirstAidKit>(Vector3{ -6.0f, 0.0f, -6.0f }));
-    items.push_back(std::make_unique<FireExtinguisher>(Vector3{ 2.0f, 0.0f, 3.0f }, entities));
+    // Items: naqshe ke H aur X. Extinguisher ko entities ka reference diya jata hai (& wala, pointer nahi).
+    for (const Vector3& pos : building.GetMedkitStarts()) {
+        items.push_back(std::make_unique<FirstAidKit>(pos));
+    }
+    for (const Vector3& pos : building.GetExtinguisherStarts()) {
+        items.push_back(std::make_unique<FireExtinguisher>(pos, entities));
+    }
 }
 
 // ---------------------------------------------------------------------
@@ -154,6 +167,11 @@ void Game::StartNewGame() {
 // ---------------------------------------------------------------------
 void Game::UpdatePlaying(float dt) {
     MovePlayer(dt);              // WASD, deewaron ke saath
+
+    // Camera player ke saath chalta hai (bara naqsha poora screen par nahi aata)
+    Vector3 p = player.GetPosition();
+    camera.target   = { p.x, 0.0f, p.z };
+    camera.position = { p.x, CAMERA_HEIGHT, p.z + CAMERA_BACK };
 
     // POLYMORPHISM: ek hi loop, har entity apna kaam kare
     for (auto& e : entities) {
@@ -262,9 +280,12 @@ void Game::RemoveFinished() {
 }
 
 void Game::SpawnFire() {
-    // 10 koshishein: koi aisi jagah dhoondo jo player se door ho aur deewar mein na ho
+    const std::vector<Vector3>& tiles = building.GetFloorTiles();
+    if (tiles.empty()) return;
+
+    // 10 koshishein: naqshe ki koi khali jagah jo player se door ho aur deewar mein na ho
     for (int tries = 0; tries < 10; tries++) {
-        Vector3 pos = { (float)GetRandomValue(-8, 8), 0.0f, (float)GetRandomValue(-8, 8) };
+        Vector3 pos = tiles[GetRandomValue(0, (int)tiles.size() - 1)];
 
         auto fire = std::make_unique<Fire>(pos);
 
