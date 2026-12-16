@@ -1,12 +1,57 @@
 // Building.cpp
 #include "Building.h"
+#include "rlgl.h"
 #include <fstream>
 #include <algorithm>
 
 static const float TILE_SIZE   = 2.0f;   // naqshe ka ek khana = 2 x 2 unit (player 1 unit chaura hai, darwaza 2 unit)
 static const float WALL_HEIGHT = 3.0f;   // deewar ki unchai
+static const float TEX_WORLD   = 2.0f;   // texture ki ek tasveer itne unit par (chhota = zyada dohrao)
 
-Building::Building() {
+// "assets/textures/<naam>" ke saath .png ya .jpg dhoondta hai
+static std::string FindImage(const char* base) {
+    const char* exts[] = { ".png", ".jpg", ".jpeg" };
+    for (const char* ext : exts) {
+        std::string path = std::string("assets/textures/") + base + ext;
+        if (FileExists(path.c_str())) return path;
+    }
+    return "";
+}
+
+// Seedha (upar se nazar aane wala) chaukor, texture baar baar dohrata hai (rx x rz dafa)
+static void DrawTopQuad(Texture2D tex, float x0, float x1, float z0, float z1, float y,
+                        float rx, float rz, Color c)
+{
+    rlSetTexture(tex.id);
+    rlBegin(RL_QUADS);
+        rlColor4ub(c.r, c.g, c.b, c.a);
+        rlNormal3f(0.0f, 1.0f, 0.0f);
+        rlTexCoord2f(0.0f, rz);   rlVertex3f(x0, y, z0);
+        rlTexCoord2f(0.0f, 0.0f); rlVertex3f(x0, y, z1);
+        rlTexCoord2f(rx, 0.0f);   rlVertex3f(x1, y, z1);
+        rlTexCoord2f(rx, rz);     rlVertex3f(x1, y, z0);
+    rlEnd();
+    rlSetTexture(0);
+}
+
+// Khadi deewar ki ek taraf: neeche ke do kone (xa,za) aur (xb,zb), unchai h
+static void DrawSideQuad(Texture2D tex, float xa, float za, float xb, float zb,
+                         float y0, float h, float ru, float rv, Color c)
+{
+    rlSetTexture(tex.id);
+    rlBegin(RL_QUADS);
+        rlColor4ub(c.r, c.g, c.b, c.a);
+        rlTexCoord2f(0.0f, 0.0f); rlVertex3f(xa, y0,     za);
+        rlTexCoord2f(ru,   0.0f); rlVertex3f(xb, y0,     zb);
+        rlTexCoord2f(ru,   rv);   rlVertex3f(xb, y0 + h, zb);
+        rlTexCoord2f(0.0f, rv);   rlVertex3f(xa, y0 + h, za);
+    rlEnd();
+    rlSetTexture(0);
+}
+
+Building::Building()
+    : wallTex{}, floorTex{}, texturesTried(false), wallTexLoaded(false), floorTexLoaded(false)
+{
     Clear();
     if (LoadFromFile("level1.txt"))    return;
     if (LoadFromFile("../level1.txt")) return;
@@ -177,18 +222,60 @@ void Building::AddWall(Vector3 center, Vector3 size) {
     walls.push_back(box);
 }
 
-void Building::Draw() const {
-    // Zameen
-    DrawCube(floorCenter, floorSize.x, floorSize.y, floorSize.z, LIGHTGRAY);
+// Pehli dafa draw par textures load hoti hain (tab window khuli hoti hai). File na ho to rang istemal hota hai.
+void Building::EnsureTextures() const {
+    if (texturesTried) return;
+    texturesTried = true;
 
-    // Zameen par khane (grid), thora sa upar taake zameen ke saath na jhilmilaye
+    std::string p = FindImage("wall");
+    if (!p.empty()) {
+        wallTex = LoadTexture(p.c_str());
+        SetTextureWrap(wallTex, TEXTURE_WRAP_REPEAT);       // texture dohrane ke liye zaroori
+        SetTextureFilter(wallTex, TEXTURE_FILTER_BILINEAR);
+        wallTexLoaded = (wallTex.id != 0);
+    }
+
+    p = FindImage("floor");
+    if (!p.empty()) {
+        floorTex = LoadTexture(p.c_str());
+        SetTextureWrap(floorTex, TEXTURE_WRAP_REPEAT);
+        SetTextureFilter(floorTex, TEXTURE_FILTER_BILINEAR);
+        floorTexLoaded = (floorTex.id != 0);
+    }
+
+    TraceLog(LOG_INFO, "Textures: wall=%d floor=%d", wallTexLoaded, floorTexLoaded);
+}
+
+void Building::UnloadTextures() {
+    if (IsWindowReady()) {
+        if (wallTexLoaded)  UnloadTexture(wallTex);
+        if (floorTexLoaded) UnloadTexture(floorTex);
+    }
+    wallTexLoaded  = false;
+    floorTexLoaded = false;
+    texturesTried  = false;
+}
+
+void Building::Draw() const {
+    EnsureTextures();
+
     float halfW = floorSize.x / 2.0f;
     float halfD = floorSize.z / 2.0f;
-    for (float x = -halfW; x <= halfW + 0.001f; x += gridStep) {
-        DrawLine3D({x, 0.01f, -halfD}, {x, 0.01f, halfD}, GRAY);
-    }
-    for (float z = -halfD; z <= halfD + 0.001f; z += gridStep) {
-        DrawLine3D({-halfW, 0.01f, z}, {halfW, 0.01f, z}, GRAY);
+
+    // Zameen
+    if (floorTexLoaded) {
+        DrawTopQuad(floorTex, -halfW, halfW, -halfD, halfD, 0.0f,
+                    floorSize.x / TEX_WORLD, floorSize.z / TEX_WORLD, WHITE);
+    } else {
+        DrawCube(floorCenter, floorSize.x, floorSize.y, floorSize.z, LIGHTGRAY);
+
+        // Zameen par khane (grid), thora sa upar taake zameen ke saath na jhilmilaye
+        for (float x = -halfW; x <= halfW + 0.001f; x += gridStep) {
+            DrawLine3D({x, 0.01f, -halfD}, {x, 0.01f, halfD}, GRAY);
+        }
+        for (float z = -halfD; z <= halfD + 0.001f; z += gridStep) {
+            DrawLine3D({-halfW, 0.01f, z}, {halfW, 0.01f, z}, GRAY);
+        }
     }
 
     // Exit zone: hara chaukor
@@ -199,16 +286,42 @@ void Building::Draw() const {
     DrawCube(exitCenter, exitW, 0.06f, exitD, GREEN);
     DrawCubeWires(exitCenter, exitW, 0.06f, exitD, DARKGREEN);
 
-    // Deewarein: BoundingBox se wapas center aur size nikaal kar draw
-    for (const BoundingBox& w : walls) {
-        Vector3 center = { (w.min.x + w.max.x) / 2.0f,
-                           (w.min.y + w.max.y) / 2.0f,
-                           (w.min.z + w.max.z) / 2.0f };
-        Vector3 size   = { w.max.x - w.min.x,
-                           w.max.y - w.min.y,
-                           w.max.z - w.min.z };
-        DrawCube(center, size.x, size.y, size.z, BEIGE);
-        DrawCubeWires(center, size.x, size.y, size.z, DARKBROWN);
+    // Deewarein
+    if (wallTexLoaded) {
+        // Pehle jama kiya hua kaam draw karo, phir culling band (taake kisi bhi taraf se nazar aaye)
+        rlDrawRenderBatchActive();
+        rlDisableBackfaceCulling();
+
+        for (const BoundingBox& w : walls) {
+            float sx = w.max.x - w.min.x;
+            float sz = w.max.z - w.min.z;
+            float h  = w.max.y - w.min.y;
+            float rv = h / TEX_WORLD;
+
+            DrawSideQuad(wallTex, w.min.x, w.max.z, w.max.x, w.max.z, w.min.y, h, sx / TEX_WORLD, rv, WHITE);  // south
+            DrawSideQuad(wallTex, w.max.x, w.min.z, w.min.x, w.min.z, w.min.y, h, sx / TEX_WORLD, rv, WHITE);  // north
+            DrawSideQuad(wallTex, w.max.x, w.max.z, w.max.x, w.min.z, w.min.y, h, sz / TEX_WORLD, rv, WHITE);  // east
+            DrawSideQuad(wallTex, w.min.x, w.min.z, w.min.x, w.max.z, w.min.y, h, sz / TEX_WORLD, rv, WHITE);  // west
+
+            // Upar wali sath (camera upar se dekhta hai), thori gehri
+            DrawTopQuad(wallTex, w.min.x, w.max.x, w.min.z, w.max.z, w.max.y,
+                        sx / TEX_WORLD, sz / TEX_WORLD, { 190, 190, 190, 255 });
+        }
+
+        rlDrawRenderBatchActive();
+        rlEnableBackfaceCulling();
+    } else {
+        // Deewarein: BoundingBox se wapas center aur size nikaal kar draw
+        for (const BoundingBox& w : walls) {
+            Vector3 center = { (w.min.x + w.max.x) / 2.0f,
+                               (w.min.y + w.max.y) / 2.0f,
+                               (w.min.z + w.max.z) / 2.0f };
+            Vector3 size   = { w.max.x - w.min.x,
+                               w.max.y - w.min.y,
+                               w.max.z - w.min.z };
+            DrawCube(center, size.x, size.y, size.z, BEIGE);
+            DrawCubeWires(center, size.x, size.y, size.z, DARKBROWN);
+        }
     }
 }
 

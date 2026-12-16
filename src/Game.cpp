@@ -5,14 +5,17 @@
 // Phase 6: Items (FirstAidKit, FireExtinguisher)
 // Phase 7: HUD, ScoreManager (highscore.txt), countdown timer
 // Phase 8: asal jeet/haar, placeholder keys sirf DEBUG mein
-// Phase 9: kai NPC, rescued counter, naqsha file se, camera player ke saath
+// Phase 9: kai NPC, rescued counter, naqsha file se, camera player ke saath,
+//          particle aag, character models, awaz, laal flash, dhundh
 #include "Game.h"
 #include "Screens.h"
 #include "Fire.h"
 #include "NPC.h"
 #include "FirstAidKit.h"
 #include "FireExtinguisher.h"
+#include "ParticleSystem.h"
 #include <algorithm>
+#include <cmath>
 #include <string>
 
 static const int   SCREEN_WIDTH   = 1000;
@@ -25,6 +28,13 @@ static const float GAME_TIME        = 150.0f; // seconds, khatam to LOSE (bara n
 static const float CAMERA_HEIGHT    = 22.0f;
 static const float CAMERA_BACK      = 14.0f;
 
+// Asraat (effects)
+static const float FOG_START_DIST   = 6.0f;   // is faasle se aag ke qareeb dhundh shuru
+static const float FOG_MAX_ALPHA    = 120.0f; // bilkul qareeb dhundh kitni gehri (0-255)
+static const float FLASH_START      = 0.40f;  // damage par laal flash ki shiddat
+static const float FLASH_FADE       = 1.2f;   // flash kitni tezi se khatam ho
+static const float STEP_INTERVAL    = 0.38f;  // qadmon ki awaz ke darmiyan seconds
+
 // true karne par testing ke liye cheat keys chalti hain: H (damage), 1 (foran jeet), 2 (foran haar)
 static const bool  DEBUG_KEYS       = false;
 
@@ -32,11 +42,14 @@ static const bool  DEBUG_KEYS       = false;
 Game::Game()
     : state(GameState::MENU), running(true), player(), building(), camera(),
       entities(), fireSpawnTimer(0.0f), items(), held(),
-      scores(), hud(), timeLeft(GAME_TIME), skipScreenInput(false)
+      scores(), hud(), timeLeft(GAME_TIME), skipScreenInput(false),
+      sounds(), damageFlash(0.0f), lastHealth(100.0f), nearestFireDist(999.0f), stepTimer(0.0f)
 {
     InitWindow(SCREEN_WIDTH, SCREEN_HEIGHT, "Fire Escape Simulator");
     SetTargetFPS(60);
     SetExitKey(KEY_NULL);        // ESC window band na kare, ESC hum khud sambhalein ge
+
+    sounds.Init();               // window ke baad (audio device ban jata hai)
 
     // Camera shuru mein player ki jagah par, phir UpdatePlaying isay player ke saath chalata hai
     Vector3 start = building.GetPlayerStart();
@@ -48,8 +61,15 @@ Game::Game()
 }
 
 Game::~Game() {
+    // Window band hone se PEHLE sab GPU/audio ki cheezein hatao
+    ParticleSystem::UnloadShared();
+    held.reset();                     // pehle items (extinguisher entities ko refer karta hai)
+    items.clear();
+    entities.clear();                 // NPC ke models yahan unload hote hain (window abhi khuli hai)
+    player.UnloadVisuals();
+    building.UnloadTextures();
+    sounds.Unload();
     CloseWindow();
-    // items, held aur entities apne aap khatam hote hain, unique_ptr har object delete karta hai.
 }
 
 // ---------------------------------------------------------------------
@@ -76,6 +96,9 @@ void Game::Update(float dt) {
             UpdatePlaying(dt);
             break;
     }
+
+    // Alarm/crackle sirf khelte waqt chalte hain
+    sounds.Update(state == GameState::PLAYING, nearestFireDist);
 }
 
 void Game::Draw() {
@@ -131,8 +154,12 @@ void Game::StartNewGame() {
     player.Reset();                                  // health wapas shuru ki
     player.SetPosition(building.GetPlayerStart());   // shuru ki jagah naqshe (P) se
     scores.Reset();
-    timeLeft       = GAME_TIME;
-    fireSpawnTimer = 0.0f;
+    timeLeft        = GAME_TIME;
+    fireSpawnTimer  = 0.0f;
+    damageFlash     = 0.0f;
+    lastHealth      = player.GetHealth();
+    nearestFireDist = 999.0f;
+    stepTimer       = 0.0f;
 
     // Pichli game ka sab kuch hata do (unique_ptr khud delete kar dete hain)
     held.reset();
@@ -166,10 +193,24 @@ void Game::StartNewGame() {
 // PLAYING
 // ---------------------------------------------------------------------
 void Game::UpdatePlaying(float dt) {
-    MovePlayer(dt);              // WASD, deewaron ke saath
+    // Player ko hilao (deewaron ke saath) aur dekho wo asal mein hila ya nahi (qadmon ki awaz ke liye)
+    Vector3 before = player.GetPosition();
+    MovePlayer(dt);
+    Vector3 p = player.GetPosition();
+
+    float movedX = p.x - before.x;
+    float movedZ = p.z - before.z;
+    if (movedX * movedX + movedZ * movedZ > 0.000001f) {
+        stepTimer -= dt;
+        if (stepTimer <= 0.0f) {
+            sounds.PlayStep();
+            stepTimer = STEP_INTERVAL;
+        }
+    } else {
+        stepTimer = 0.0f;               // ruk gaye: agla qadam foran bajega
+    }
 
     // Camera player ke saath chalta hai (bara naqsha poora screen par nahi aata)
-    Vector3 p = player.GetPosition();
     camera.target   = { p.x, 0.0f, p.z };
     camera.position = { p.x, CAMERA_HEIGHT, p.z + CAMERA_BACK };
 
@@ -178,6 +219,29 @@ void Game::UpdatePlaying(float dt) {
         e->Update(dt);
         e->InteractWith(player, dt);     // Fire damage karti hai, NPC kuch nahi karta
     }
+
+    // Sab se qareeb aag (dhundh aur crackle ke liye). dynamic_cast poochta hai "kya ye Fire hai?"
+    nearestFireDist = 999.0f;
+    for (const auto& e : entities) {
+        const Fire* fire = dynamic_cast<const Fire*>(e.get());
+        if (fire == nullptr) continue;
+
+        Vector3 fp = fire->GetPosition();
+        float dx = fp.x - p.x;
+        float dz = fp.z - p.z;
+        float dist = std::sqrt(dx * dx + dz * dz);
+        if (dist < nearestFireDist) nearestFireDist = dist;
+    }
+
+    // Health gir gayi? Laal flash aur chot ki awaz
+    float health = player.GetHealth();
+    if (health < lastHealth - 0.01f) {
+        damageFlash = FLASH_START;
+        sounds.PlayHurt();
+    }
+    lastHealth = health;
+    damageFlash -= FLASH_FADE * dt;
+    if (damageFlash < 0.0f) damageFlash = 0.0f;
 
     UpdateItems();               // uthao aur E se use karo
     RemoveFinished();            // bujhi aag aur use ho chuke items hatao
@@ -244,6 +308,7 @@ void Game::UpdateItems() {
 
     // 2) Haath wala item E se chalao. Kaun sa item hai, Game ko nahi pata (polymorphism)
     if (held && IsKeyPressed(KEY_E)) {
+        sounds.PlayHiss();
         held->Use(player);
     }
 }
@@ -322,6 +387,7 @@ void Game::MovePlayer(float dt) {
 }
 
 void Game::DrawPlaying() {
+    ParticleSystem::SetCamera(camera);   // shole camera ki taraf mukhatib (billboard)
     BeginMode3D(camera);
         building.Draw();
         for (auto& item : items) {
@@ -332,6 +398,19 @@ void Game::DrawPlaying() {
         }
         player.Draw();
     EndMode3D();
+
+    // Aag ke qareeb dhundh: jitne qareeb, utna gehra dhuan sa parda
+    if (nearestFireDist < FOG_START_DIST) {
+        float t = 1.0f - nearestFireDist / FOG_START_DIST;       // 0 (door) se 1 (bilkul qareeb)
+        DrawRectangle(0, 0, GetScreenWidth(), GetScreenHeight(),
+                      { 40, 40, 45, (unsigned char)(FOG_MAX_ALPHA * t) });
+    }
+
+    // Damage par laal flash
+    if (damageFlash > 0.0f) {
+        DrawRectangle(0, 0, GetScreenWidth(), GetScreenHeight(),
+                      { 220, 0, 0, (unsigned char)(255.0f * damageFlash) });
+    }
 
     std::string holding = held ? "Holding: " + held->Describe() + "   [E] use"
                                : "Holding: nothing";
@@ -347,7 +426,8 @@ void Game::DrawPlaying() {
         }
     }
 
-    // HUD ko player aur scores sirf parhne ke liye milte hain (const reference)
+    // HUD ko player aur scores sirf parhne ke liye milte hain (const reference).
+    // HUD sab se aakhir mein draw hota hai taake dhundh/flash ke upar saaf nazar aaye.
     hud.Draw(player, scores, timeLeft, holding, rescued, totalToRescue);
 
     if (DEBUG_KEYS) {
