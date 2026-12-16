@@ -1,5 +1,5 @@
 // Entity.h
-// Pillar: Abstraction (Phase 1) + Polymorphism (Phase 5)
+// Pillar: Abstraction (Phase 1) + Polymorphism (Phase 5, 6, 8)
 #pragma once
 #include "raylib.h"
 
@@ -18,9 +18,16 @@ public:
     virtual void Draw() = 0;                      // pure virtual
     virtual BoundingBox GetBounds() const = 0;    // pure virtual
 
-    // Phase 5: virtual lekin pure NAHI. Default body khali hai, yani "kuch nahi karo".
-    // Jo bachay class player se takrati hai (Fire) wo isay override kar leti hai.
-    virtual void InteractWith(Player&, float) {}
+    // Virtual lekin pure NAHI: default body hai, bachay class chahe to override kare.
+    virtual void InteractWith(Player&, float) {}  // Fire: player ko damage deti hai
+
+    // Phase 6: FireExtinguisher kisi bhi Entity ko kehta hai "bujh jao".
+    // Default: "mujhe kuch nahi hota" (false). Fire isay override karti hai.
+    virtual bool Extinguish() { return false; }   // true = kuch asal mein bujha
+    virtual bool IsRemoved() const { return false; }   // true = Game is ko list se hata de
+
+    // Phase 8: Game poochta hai "kya tumhe bachana zaroori hai?". Sirf NPC kehta hai true.
+    virtual bool NeedsRescue() const { return false; }
 
     Vector3 GetPosition() const { return position; }
 };

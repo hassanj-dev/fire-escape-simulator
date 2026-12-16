@@ -19,6 +19,10 @@ Building::Building() {
     // Andar ki 2 deewarein (beech mein guzarne ki jagah chhodi hai)
     AddWall({-3.5f, y, -3.0f}, {13.0f, H, T});     // x: -10 se 3 tak, z = -3
     AddWall({ 4.0f, y,  6.0f}, {T, H, 8.0f});      // z: 2 se 10 tak, x = 4
+
+    // Exit: south-west kone mein 3 x 3 ka hissa
+    exitZone.min = { -9.75f, 0.0f, 6.75f };
+    exitZone.max = { -6.75f, 0.1f, 9.75f };
 }
 
 void Building::AddWall(Vector3 center, Vector3 size) {
@@ -38,6 +42,14 @@ void Building::Draw() const {
         DrawLine3D({-10.0f, 0.01f, (float)i}, {10.0f, 0.01f, (float)i}, GRAY);
     }
 
+    // Exit zone: hara chaukor
+    Vector3 exitCenter = { (exitZone.min.x + exitZone.max.x) / 2.0f, 0.03f,
+                           (exitZone.min.z + exitZone.max.z) / 2.0f };
+    float exitW = exitZone.max.x - exitZone.min.x;
+    float exitD = exitZone.max.z - exitZone.min.z;
+    DrawCube(exitCenter, exitW, 0.06f, exitD, GREEN);
+    DrawCubeWires(exitCenter, exitW, 0.06f, exitD, DARKGREEN);
+
     // Deewarein: BoundingBox se wapas center aur size nikaal kar draw
     for (const BoundingBox& w : walls) {
         Vector3 center = { (w.min.x + w.max.x) / 2.0f,
@@ -56,6 +68,11 @@ bool Building::CollidesWithWall(const BoundingBox& box) const {
         if (CheckCollisionBoxes(box, wall)) return true;
     }
     return false;
+}
+
+bool Building::IsInExit(Vector3 pos) const {
+    return pos.x >= exitZone.min.x && pos.x <= exitZone.max.x &&
+           pos.z >= exitZone.min.z && pos.z <= exitZone.max.z;
 }
 
 const std::vector<BoundingBox>& Building::GetWalls() const {

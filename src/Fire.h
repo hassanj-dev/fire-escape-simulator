@@ -9,6 +9,7 @@ private:
     float maxSize;
     float growthPerSecond;
     float damagePerSecond;
+    bool  out;                  // bujh gayi?
 
     float Height() const;       // aag ki unchai size ke hisaab se
 
@@ -19,4 +20,7 @@ public:
     void Draw() override;
     BoundingBox GetBounds() const override;
     void InteractWith(Player& player, float dt) override;  // player takraye to damage
+
+    bool Extinguish() override;                            // extinguisher ka asar
+    bool IsRemoved() const override;                       // bujh gayi to list se hat jaye
 };
