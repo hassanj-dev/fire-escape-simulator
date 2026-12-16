@@ -8,11 +8,14 @@
 void HUD::Draw(const Player& player,
                const ScoreManager& scores,
                float timeLeft,
-               const std::string& holdingText) const
+               const std::string& holdingText,
+               int rescued,
+               int total) const
 {
     DrawHealthBar(player);
     DrawTimer(timeLeft);
     DrawInfo(scores, holdingText);
+    DrawRescued(rescued, total);
 }
 
 // Health bar: peeche gehri patti, upar rang wali patti jo health ke hisaab se chhoti hoti hai
@@ -59,5 +62,14 @@ void HUD::DrawInfo(const ScoreManager& scores, const std::string& holdingText) c
              10, GetScreenHeight() - 30, 18, GRAY);
 
     // Maqsad: hamesha dikhta rehta hai
-    DrawText("Goal: take the NPC to the green EXIT (south-west corner)", 10, 44, 18, DARKGRAY);
+    DrawText("Goal: take ALL NPCs to the green EXIT (south-west corner)", 10, 44, 18, DARKGRAY);
+}
+
+// Rescued counter: upar daayen, Best ke neeche. Sab bach jayein to hara.
+void HUD::DrawRescued(int rescued, int total) const {
+    const char* text = TextFormat("Rescued: %d / %d", rescued, total);
+    Color color = (total > 0 && rescued == total) ? DARKGREEN : DARKGRAY;
+
+    int width = MeasureText(text, 22);
+    DrawText(text, GetScreenWidth() - width - 10, 44, 22, color);
 }

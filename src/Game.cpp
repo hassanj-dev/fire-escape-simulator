@@ -5,6 +5,7 @@
 // Phase 6: Items (FirstAidKit, FireExtinguisher)
 // Phase 7: HUD, ScoreManager (highscore.txt), countdown timer
 // Phase 8: asal jeet/haar, placeholder keys sirf DEBUG mein
+// Phase 9: kai NPC (alag speed/range) aur rescued counter
 #include "Game.h"
 #include "Screens.h"
 #include "Fire.h"
@@ -135,7 +136,12 @@ void Game::StartNewGame() {
     // Shuru ki entities
     entities.push_back(std::make_unique<Fire>(Vector3{ -6.0f, 0.0f,  5.0f }));
     entities.push_back(std::make_unique<Fire>(Vector3{  7.0f, 0.0f, -6.0f }));
-    entities.push_back(std::make_unique<NPC>(Vector3{ 7.0f, 0.5f, -1.0f }, &player, &building));
+
+    // 4 NPC, har ek ki alag speed aur followRange (aakhri do number: speed, followRange)
+    entities.push_back(std::make_unique<NPC>(Vector3{  7.0f, 0.5f, -1.0f }, &player, &building));                // normal (default)
+    entities.push_back(std::make_unique<NPC>(Vector3{ -7.0f, 0.5f, -7.0f }, &player, &building, 3.0f, 5.0f));    // slow, der se dekhta hai
+    entities.push_back(std::make_unique<NPC>(Vector3{  3.0f, 0.5f,  7.0f }, &player, &building, 4.0f, 8.0f));    // tez, jaldi dekhta hai
+    entities.push_back(std::make_unique<NPC>(Vector3{ -2.0f, 0.5f, -4.0f }, &player, &building, 3.5f, 6.0f));
 
     // Shuru ke items. Extinguisher ko entities ka reference diya jata hai (& wala, pointer nahi).
     items.push_back(std::make_unique<FirstAidKit>(Vector3{ 7.0f, 0.0f, 6.0f }));
@@ -226,6 +232,7 @@ void Game::UpdateItems() {
 
 // Jeet: player exit mein ho, aur jin entities ko bachana zaroori hai (NPC) wo bhi.
 // Game ko nahi pata ke wo NPC hai, wo sirf NeedsRescue() poochta hai (polymorphism).
+// Kitne bhi NPC hon, ye loop sab ko check karta hai.
 bool Game::CheckWin() const {
     if (!building.IsInExit(player.GetPosition())) return false;
 
@@ -308,8 +315,19 @@ void Game::DrawPlaying() {
     std::string holding = held ? "Holding: " + held->Describe() + "   [E] use"
                                : "Holding: nothing";
 
+    // Bachaye gaye NPC ginti: Game ginti karta hai, HUD ko sirf do number milte hain.
+    // NeedsRescue() se pata chalta hai kaun bachana hai (Game ko NPC class ka pata nahi).
+    int totalToRescue = 0;
+    int rescued       = 0;
+    for (const auto& e : entities) {
+        if (e->NeedsRescue()) {
+            totalToRescue++;
+            if (building.IsInExit(e->GetPosition())) rescued++;
+        }
+    }
+
     // HUD ko player aur scores sirf parhne ke liye milte hain (const reference)
-    hud.Draw(player, scores, timeLeft, holding);
+    hud.Draw(player, scores, timeLeft, holding, rescued, totalToRescue);
 
     if (DEBUG_KEYS) {
         DrawText("[DEBUG] H: damage   1: win   2: lose", 10, 70, 18, MAROON);
