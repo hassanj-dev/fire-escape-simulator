@@ -5,6 +5,7 @@
 // Phase 6: Items (zameen par pade) aur held (haath mein)
 // Phase 7: ScoreManager (file I/O), HUD, timer
 // Phase 8: integration: jeet / haar, object ki zindagi
+// Phase 9: awaz (SoundManager), laal flash, aag ke qareeb dhundh
 #pragma once
 #include "raylib.h"
 #include "Player.h"
@@ -12,6 +13,7 @@
 #include "Item.h"
 #include "HUD.h"
 #include "ScoreManager.h"
+#include "SoundManager.h"
 #include <vector>
 #include <memory>
 
@@ -50,6 +52,13 @@ private:
     float timeLeft;         // baqi waqt (seconds), khatam ho to LOSE
 
     bool skipScreenInput;   // state badalne wale frame mein screen ka input ignore karo
+
+    // Phase 9: awaz aur screen ke asraat
+    SoundManager sounds;    // awazein (file na mile to chup)
+    float damageFlash;      // laal flash ki shiddat (0 = nahi)
+    float lastHealth;       // pichli frame ki health (girne par flash)
+    float nearestFireDist;  // sab se qareeb aag ka faasla (dhundh aur crackle ke liye)
+    float stepTimer;        // qadmon ki awaz ke darmiyan waqt
 
     // Har frame: pehle Update (hisaab), phir Draw (tasveer)
     void Update(float dt);

@@ -17,7 +17,10 @@ private:
     void MoveWithWalls(float stepX, float stepZ);   // deewar se takraye to phisle
 
 public:
-    NPC(Vector3 startPos, const Entity* followTarget, const Building* worldBuilding);
+    // Default arguments sirf yahan (header mein) likhte hain, .cpp mein dobara nahi.
+    // Is se purani 3-argument wali call bhi chalti hai, aur har NPC alag speed/range le sakta hai.
+    NPC(Vector3 startPos, const Entity* followTarget, const Building* worldBuilding,
+        float npcSpeed = 3.5f, float npcFollowRange = 6.0f);
 
     void Update(float dt) override;      // player ke peechay chalta hai
     void Draw() override;

@@ -3,9 +3,11 @@
 #include "Building.h"
 #include <cmath>
 
-NPC::NPC(Vector3 startPos, const Entity* followTarget, const Building* worldBuilding)
+// speed aur followRange private hain, sirf constructor se set hoti hain (encapsulation)
+NPC::NPC(Vector3 startPos, const Entity* followTarget, const Building* worldBuilding,
+         float npcSpeed, float npcFollowRange)
     : target(followTarget), building(worldBuilding),
-      speed(3.5f), followRange(6.0f), stopDistance(1.2f), following(false)
+      speed(npcSpeed), followRange(npcFollowRange), stopDistance(1.2f), following(false)
 {
     position = { startPos.x, 0.5f, startPos.z };   // 1 unit unchaa cube zameen par
 }
