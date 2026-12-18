@@ -1,12 +1,8 @@
-﻿# Fire Escape Simulator
+# Fire Escape Simulator
 
 A 3D top-down survival game written in **C++17** with **raylib**. A fire has broken out in a building: guide every survivor to the green exit before the flames, the smoke and the clock get to you.
 
 > University project, built to demonstrate object-oriented design: inheritance, polymorphism, composition, const-correctness, a game state machine and file-based level loading.
-
-<p align="center">
-  <img src="Docs/Screenshots/gameplay.png" alt="Fire Escape Simulator gameplay" width="450">
-</p>
 
 ---
 
