@@ -21,6 +21,7 @@ private:
     std::vector<Vector3> path;  // BFS se mila raasta (aage ke points), aakhri point player hai
     float repathTimer;          // raasta har thori der baad dobara nikalte hain (player chalta rehta hai)
     float health = 100.0f;
+    bool  rescued = false;      // exit tak pohanch gaya: ab yahin rukta hai aur mehfooz hai
     CharacterModel visual;      // har NPC ka apna model aur animation ki halat
 
     void MoveWithWalls(float stepX, float stepZ);   // deewar se takraye to phisle
@@ -33,7 +34,7 @@ public:
     void Update(float dt) override;      // player ke peechay chalta hai
     void Draw() override;
     BoundingBox GetBounds() const override;
-    void TakeBurn(float a) override { health = health > a ? health - a : 0.0f; }
+    void TakeBurn(float a) override { if (rescued) return; health = health > a ? health - a : 0.0f; }
     bool HasDied() const override { return health <= 0.0f; }
     // Zinda NPC ko bachana zaroori hai. Mara hua NPC ab jeetne ki shart mein shamil nahi.
     bool NeedsRescue() const override;

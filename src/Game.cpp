@@ -432,7 +432,12 @@ void Game::UpdateItems() {
 // Jeet: player exit mein ho, har zinda NPC bhi, aur kam az kam ek NPC zinda bacha ho.
 // Game ko nahi pata ke wo NPC hai, wo sirf NeedsRescue() aur HasDied() poochta hai (polymorphism).
 bool Game::CheckWin() const {
-    if (!building.IsInExit(player.GetPosition())) return false;
+    {
+        const BoundingBox& ex = building.GetExitZone();
+        Vector3 pp = player.GetPosition();
+        const float m = 1.5f;   // exit ke kinare se itna qareeb bhi chalega
+        if (pp.x < ex.min.x - m || pp.x > ex.max.x + m || pp.z < ex.min.z - m || pp.z > ex.max.z + m) return false;
+    }
 
     int survivors = 0;
     for (const auto& e : entities) {

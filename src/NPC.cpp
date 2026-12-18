@@ -22,7 +22,14 @@ NPC::NPC(Vector3 startPos, const Entity* followTarget, const Building* worldBuil
 
 void NPC::Update(float dt) {
     if (HasDied()) return;          // mara hua NPC na chalta hai na follow karta hai
+    if (rescued) return;            // bach chuka, yahin rukta hai
     if (target == nullptr) return;
+
+    // Exit zone mein pohanchte hi hamesha ke liye bach gaya
+    if (building != nullptr && building->IsInExit(position)) {
+        rescued = true;
+        return;
+    }
 
     Vector3 t = target->GetPosition();
     float dx = t.x - position.x;
@@ -35,7 +42,9 @@ void NPC::Update(float dt) {
     }
 
     // Peechay chalo, lekin bilkul chipko mat
-    if (following && distance > stopDistance) {
+    float stopNow = stopDistance;
+    if (building != nullptr && building->IsInExit(t)) stopNow = 0.2f;   // player exit mein ho to chipak kar andar aao
+    if (following && distance > stopNow) {
         // BFS ka raasta har thori der baad dobara nikalo (player chalta rehta hai)
         repathTimer -= dt;
         if (building != nullptr && repathTimer <= 0.0f) {
@@ -113,7 +122,7 @@ bool NPC::NeedsRescue() const {
 // Har qareebi NPC se "door" ka rukh jama karo. Jitna qareeb, utna zor (weight 0 se 1).
 // Phir MoveWithWalls se hilao: deewar se takraye to X ya Z par phisle, warna ruk jaye.
 void NPC::SeparateFrom(const std::vector<NPC*>& others, float dt) {
-    if (HasDied()) return;                      // mara hua NPC zameen par para hai, hilta nahi
+    if (HasDied() || rescued) return;           // mara hua ya bacha hua NPC hilta nahi
 
     float pushX = 0.0f;
     float pushZ = 0.0f;
