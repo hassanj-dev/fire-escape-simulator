@@ -59,7 +59,7 @@ ScreenAction Screens::DrawWin(int score, int highScore, bool newRecord) {
 ScreenAction Screens::DrawLose(LoseReason reason) {
     FillScreen(MAROON);
     DrawCentered("GAME OVER", 100, 56, WHITE);
-    const char* message = (reason == LoseReason::Health) ? "Health khatam!" : "Time khatam!";
+    const char* message = (reason == LoseReason::Health) ? "You ran out of health!" : "Time is up!";
     DrawCentered(message, 170, 24, LIGHTGRAY);
 
     float cx = GetScreenWidth() / 2.0f;
