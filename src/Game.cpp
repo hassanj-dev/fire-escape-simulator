@@ -7,6 +7,7 @@
 // Phase 8: asal jeet/haar, placeholder keys sirf DEBUG mein
 // Phase 9: kai NPC, rescued counter, naqsha file se, camera player ke saath,
 //          particle aag, character models, awaz, laal flash, dhundh
+// Phase 10: NPC separation (SeparateNpcs)
 #include "Game.h"
 #include "Screens.h"
 #include "Fire.h"
@@ -14,15 +15,20 @@
 #include "FirstAidKit.h"
 #include "FireExtinguisher.h"
 #include "ParticleSystem.h"
+#include "StaticModel.h"
+#include "Scenery.h"
 #include <algorithm>
 #include <cmath>
 #include <string>
+#include <vector>
 
 static const int   SCREEN_WIDTH   = 1000;
 static const int   SCREEN_HEIGHT  = 700;
 static const float FIRE_SPAWN_EVERY = 8.0f;   // seconds
 static const float PICKUP_RADIUS    = 1.0f;   // itne qareeb aane par item chhu liya
 static const float GAME_TIME        = 150.0f; // seconds, khatam to LOSE (bara naqsha, zyada waqt)
+static const float EXIT_SAFE_DIST  = 3.0f;   // exit se itna door nayi aag spawn ho
+static const float NPC_SAFE_DIST   = 3.5f;   // zinda NPC se itna door
 
 // Camera player se is faasle par rehta hai (upar aur peechay)
 static const float CAMERA_HEIGHT    = 22.0f;
@@ -38,6 +44,65 @@ static const float STEP_INTERVAL    = 0.38f;  // qadmon ki awaz ke darmiyan seco
 // true karne par testing ke liye cheat keys chalti hain: H (damage), 1 (foran jeet), 2 (foran haar)
 static const bool  DEBUG_KEYS       = false;
 
+// Qareeb NPC ek doosre ke upar na chadhein. Game ko sirf NPC ki list chahiye (dynamic_cast se),
+// dhakelna aur deewar se bachna NPC::SeparateFrom khud sambhalta hai.
+static void SeparateNpcs(const std::vector<std::unique_ptr<Entity>>& entities, float dt) {
+    std::vector<NPC*> npcs;
+    for (const auto& e : entities) {
+        NPC* npc = dynamic_cast<NPC*>(e.get());
+        if (npc != nullptr) npcs.push_back(npc);
+    }
+    for (NPC* npc : npcs) npc->SeparateFrom(npcs, dt);
+}
+
+// Poori bari aag ke paas wale khane mein nayi aag. Naya khana khali hona chahiye (deewar nahi),
+// exit se door, aur kisi dusri aag ke upar nahi.
+static const size_t MAX_FIRES = 16;
+
+static void SpreadFires(std::vector<std::unique_ptr<Entity>>& entities, const Building& building) {
+    size_t count = 0;
+    for (const auto& e : entities) if (e->FireDamage() > 0.0f) count++;
+
+    const BoundingBox& ex = building.GetExitZone();
+    const float step = 2.0f;                                   // ek khana
+    static const int DX[8] = { 1, -1, 0, 0, 1, 1, -1, -1 };
+    static const int DZ[8] = { 0, 0, 1, -1, 1, -1, 1, -1 };
+
+    std::vector<std::unique_ptr<Entity>> born;                 // loop ke baad jodte hain
+    for (auto& e : entities) {
+        Fire* f = dynamic_cast<Fire*>(e.get());
+        if (f == nullptr || count + born.size() >= MAX_FIRES) continue;
+        if (!f->TakeSpread()) continue;
+
+        Vector3 from = f->GetPosition();
+        int first = GetRandomValue(0, 7);
+        for (int k = 0; k < 8; k++) {
+            int d = (first + k) % 8;
+            Vector3 pos = { from.x + DX[d] * step, 0.0f, from.z + DZ[d] * step };
+
+            auto fire = std::make_unique<Fire>(pos, &building);
+            if (building.CollidesWithWall(fire->GetBounds())) continue;
+            if (pos.x > ex.min.x - EXIT_SAFE_DIST && pos.x < ex.max.x + EXIT_SAFE_DIST &&
+                pos.z > ex.min.z - EXIT_SAFE_DIST && pos.z < ex.max.z + EXIT_SAFE_DIST) continue;
+
+            bool taken = false;
+            auto near = [&](const std::unique_ptr<Entity>& o) {
+                if (o->FireDamage() <= 0.0f) return false;
+                Vector3 q = o->GetPosition();
+                float dx = q.x - pos.x, dz = q.z - pos.z;
+                return dx * dx + dz * dz < 3.0f;
+            };
+            for (const auto& o : entities) if (near(o)) { taken = true; break; }
+            for (const auto& o : born)     if (near(o)) { taken = true; break; }
+            if (taken) continue;
+
+            born.push_back(std::move(fire));
+            break;
+        }
+    }
+    for (auto& b : born) entities.push_back(std::move(b));
+}
+
 // Member initializer list ka order wohi hona chahiye jo Game.h mein declaration ka order hai
 Game::Game()
     : state(GameState::MENU), running(true), player(), building(), camera(),
@@ -45,7 +110,10 @@ Game::Game()
       scores(), hud(), timeLeft(GAME_TIME), skipScreenInput(false),
       sounds(), damageFlash(0.0f), lastHealth(100.0f), nearestFireDist(999.0f), stepTimer(0.0f)
 {
+    // Bari screen: window resize/maximize ho sakti hai, F11 se poori screen. (MSAA/VSYNC pehle jaise)
+    SetConfigFlags(FLAG_WINDOW_RESIZABLE | FLAG_MSAA_4X_HINT | FLAG_VSYNC_HINT);
     InitWindow(SCREEN_WIDTH, SCREEN_HEIGHT, "Fire Escape Simulator");
+    SetWindowMinSize(640, 480);
     SetTargetFPS(60);
     SetExitKey(KEY_NULL);        // ESC window band na kare, ESC hum khud sambhalein ge
 
@@ -58,11 +126,30 @@ Game::Game()
     camera.up         = {0.0f, 1.0f, 0.0f};
     camera.fovy       = 45.0f;
     camera.projection = CAMERA_PERSPECTIVE;
+
+    // Warm-up: ek dafa scene draw karo taake models/textures/mesh abhi load ho jayein, Play dabane par nahi
+    BeginDrawing();
+    ClearBackground(DARKBLUE);
+    {
+        const char* t = "Loading...";
+        DrawText(t, (GetScreenWidth() - MeasureText(t, 40)) / 2, GetScreenHeight() / 2 - 20, 40, WHITE);
+    }
+    EndDrawing();
+
+    StartNewGame();
+    BeginDrawing();
+    ClearBackground(RAYWHITE);
+    DrawPlaying();
+    EndDrawing();
+    // state MENU hi rehti hai; Play dabane par StartNewGame dobara sab naya bana deta hai
 }
 
 Game::~Game() {
     // Window band hone se PEHLE sab GPU/audio ki cheezein hatao
     ParticleSystem::UnloadShared();
+    Scenery::Unload();
+    StaticModel::UnloadAll();
+    player.ClearHeldItem();
     held.reset();                     // pehle items (extinguisher entities ko refer karta hai)
     items.clear();
     entities.clear();                 // NPC ke models yahan unload hote hain (window abhi khuli hai)
@@ -78,6 +165,7 @@ Game::~Game() {
 void Game::Run() {
     while (running && !WindowShouldClose()) {
         float dt = GetFrameTime();
+        if (dt > 0.05f) dt = 0.05f;      // lag spike par bara qadam nahi, warna deewar ke paar
         Update(dt);
         Draw();
     }
@@ -87,6 +175,8 @@ void Game::Run() {
 // State machine
 // ---------------------------------------------------------------------
 void Game::Update(float dt) {
+    if (IsKeyPressed(KEY_F11)) ToggleBorderlessWindowed();   // poori screen <-> window
+
     switch (state) {
         case GameState::MENU:
         case GameState::WIN:
@@ -119,7 +209,7 @@ void Game::Draw() {
             action = Screens::DrawWin(scores.GetScore(), scores.GetHighScore(), scores.IsNewRecord());
             break;
         case GameState::LOSE:
-            action = Screens::DrawLose();
+            action = Screens::DrawLose(loseReason);
             break;
     }
 
@@ -136,9 +226,17 @@ void Game::Draw() {
     switch (action) {
         case ScreenAction::Play:
         case ScreenAction::Retry:
+        {
+            BeginDrawing();
+            ClearBackground(DARKBLUE);
+            const char* t = "Loading...";
+            DrawText(t, (GetScreenWidth() - MeasureText(t, 40)) / 2, GetScreenHeight() / 2 - 20, 40, WHITE);
+            EndDrawing();
+
             StartNewGame();
             state = GameState::PLAYING;
             break;
+        }
         case ScreenAction::Menu:
             state = GameState::MENU;
             break;
@@ -162,13 +260,14 @@ void Game::StartNewGame() {
     stepTimer       = 0.0f;
 
     // Pichli game ka sab kuch hata do (unique_ptr khud delete kar dete hain)
+    player.ClearHeldItem();
     held.reset();
     items.clear();
     entities.clear();
 
     // Shuru ki aag: naqshe ke F
     for (const Vector3& pos : building.GetFireStarts()) {
-        entities.push_back(std::make_unique<Fire>(pos));
+        entities.push_back(std::make_unique<Fire>(pos, &building));
     }
 
     // NPC: naqshe ke N. Har ek ki alag speed aur followRange (3 qisam baari baari)
@@ -185,7 +284,7 @@ void Game::StartNewGame() {
         items.push_back(std::make_unique<FirstAidKit>(pos));
     }
     for (const Vector3& pos : building.GetExtinguisherStarts()) {
-        items.push_back(std::make_unique<FireExtinguisher>(pos, entities));
+        items.push_back(std::make_unique<FireExtinguisher>(pos, entities, building));
     }
 }
 
@@ -220,6 +319,14 @@ void Game::UpdatePlaying(float dt) {
         e->InteractWith(player, dt);     // Fire damage karti hai, NPC kuch nahi karta
     }
 
+    SeparateNpcs(entities, dt);          // sab NPC hil chukay, ab qareeb walon ko aapas mein door karo
+
+    for (auto& f : entities) {
+        if (f->FireDamage() <= 0.0f) continue;
+        for (auto& e : entities) {
+            if (CheckCollisionBoxes(f->GetBounds(), e->GetBounds())) e->TakeBurn(f->FireDamage() * dt);
+        }
+    }
     // Sab se qareeb aag (dhundh aur crackle ke liye). dynamic_cast poochta hai "kya ye Fire hai?"
     nearestFireDist = 999.0f;
     for (const auto& e : entities) {
@@ -246,6 +353,8 @@ void Game::UpdatePlaying(float dt) {
     UpdateItems();               // uthao aur E se use karo
     RemoveFinished();            // bujhi aag aur use ho chuke items hatao
 
+    SpreadFires(entities, building);     // bari aag apne aas paas phailti hai
+
     // Har kuch seconds baad nayi aag
     fireSpawnTimer += dt;
     if (fireSpawnTimer >= FIRE_SPAWN_EVERY) {
@@ -258,12 +367,15 @@ void Game::UpdatePlaying(float dt) {
     if (timeLeft < 0.0f) timeLeft = 0.0f;
 
     // Natija. Tarteeb zaroori hai: pehle haar (health 0), phir jeet, phir waqt khatam.
+    // NPC mar jaye to game chalta rehta hai (sirf player ki maut se haar hoti hai)
     if (player.IsDead()) {
+        loseReason = LoseReason::Health;
         state = GameState::LOSE;
     } else if (CheckWin()) {
         scores.RecordWin(player.GetHealth(), timeLeft);   // score nikalta hai, record ho to file mein save
         state = GameState::WIN;
     } else if (timeLeft <= 0.0f) {
+        loseReason = LoseReason::Time;
         state = GameState::LOSE;
     }
 
@@ -274,7 +386,10 @@ void Game::UpdatePlaying(float dt) {
             scores.RecordWin(player.GetHealth(), timeLeft);
             state = GameState::WIN;
         }
-        if (IsKeyPressed(KEY_TWO)) state = GameState::LOSE;
+        if (IsKeyPressed(KEY_TWO)) {
+            loseReason = LoseReason::Time;
+            state = GameState::LOSE;
+        }
     }
 
     if (IsKeyPressed(KEY_ESCAPE)) {
@@ -301,6 +416,7 @@ void Game::UpdateItems() {
             item.Use(player);              // FirstAidKit: foran health barhao
         } else if (!held) {                // haath khali hai? (khali unique_ptr = false)
             held = std::move(items[i]);    // malikiyat zameen ki list se haath mein
+            player.SetHeldItem(held.get());   // Player ko batao: haath mein nazar aaye
             items.erase(items.begin() + i);
             break;                         // vector badal gaya, loop yahin band
         }
@@ -313,23 +429,26 @@ void Game::UpdateItems() {
     }
 }
 
-// Jeet: player exit mein ho, aur jin entities ko bachana zaroori hai (NPC) wo bhi.
-// Game ko nahi pata ke wo NPC hai, wo sirf NeedsRescue() poochta hai (polymorphism).
-// Kitne bhi NPC hon, ye loop sab ko check karta hai.
+// Jeet: player exit mein ho, har zinda NPC bhi, aur kam az kam ek NPC zinda bacha ho.
+// Game ko nahi pata ke wo NPC hai, wo sirf NeedsRescue() aur HasDied() poochta hai (polymorphism).
 bool Game::CheckWin() const {
     if (!building.IsInExit(player.GetPosition())) return false;
 
+    int survivors = 0;
     for (const auto& e : entities) {
-        if (e->NeedsRescue() && !building.IsInExit(e->GetPosition())) {
-            return false;                  // koi bachana wala abhi bahar hai
-        }
+        if (e->HasDied() || !e->NeedsRescue()) continue;         // mara hua ya bachane wala nahi
+        if (!building.IsInExit(e->GetPosition())) return false;  // koi zinda NPC abhi bahar hai
+        survivors++;
     }
-    return true;
+    return survivors > 0;                  // sab mar gaye to jeet nahi
 }
 
 void Game::RemoveFinished() {
     // Khatam charges wala item haath se hata do
-    if (held && held->IsUsed()) held.reset();
+    if (held && held->IsUsed()) {
+        player.ClearHeldItem();            // pehle Player se pointer hatao, phir item delete
+        held.reset();
+    }
 
     // erase-remove: lambda ek chhota naam-bina function hai jo har element par "shart" lagata hai.
     // remove_if pehle "hatane wale" elements ko aakhir mein dhakel deta hai, erase unhein kaat deta hai.
@@ -348,22 +467,38 @@ void Game::SpawnFire() {
     const std::vector<Vector3>& tiles = building.GetFloorTiles();
     if (tiles.empty()) return;
 
-    // 10 koshishein: naqshe ki koi khali jagah jo player se door ho aur deewar mein na ho
-    for (int tries = 0; tries < 10; tries++) {
+    const BoundingBox& ex = building.GetExitZone();
+    Vector3 p = player.GetPosition();
+
+    // 30 koshishein: khali jagah jo deewar, player, exit, NPC aur dusri aag se door ho
+    for (int tries = 0; tries < 30; tries++) {
         Vector3 pos = tiles[GetRandomValue(0, (int)tiles.size() - 1)];
 
-        auto fire = std::make_unique<Fire>(pos);
+        auto fire = std::make_unique<Fire>(pos, &building);
+        if (building.CollidesWithWall(fire->GetBounds())) continue;
 
-        Vector3 p  = player.GetPosition();
-        float dx   = pos.x - p.x;
-        float dz   = pos.z - p.z;
-        bool farFromPlayer = (dx * dx + dz * dz) > 25.0f;       // 5 unit se door
+        // player se door (5 unit)
+        float dx = pos.x - p.x, dz = pos.z - p.z;
+        if (dx * dx + dz * dz <= 25.0f) continue;
 
-        if (farFromPlayer && !building.CollidesWithWall(fire->GetBounds())) {
-            entities.push_back(std::move(fire));   // malikiyat vector ko de di
-            return;
+        // exit se door (exit zone + margin ke andar nahi)
+        if (pos.x > ex.min.x - EXIT_SAFE_DIST && pos.x < ex.max.x + EXIT_SAFE_DIST &&
+            pos.z > ex.min.z - EXIT_SAFE_DIST && pos.z < ex.max.z + EXIT_SAFE_DIST) continue;
+
+        // zinda NPC se door, aur dusri aag ke upar na bane
+        bool blocked = false;
+        for (const auto& e : entities) {
+            if (e->HasDied()) continue;
+            Vector3 q = e->GetPosition();
+            float ddx = q.x - pos.x, ddz = q.z - pos.z;
+            float d2  = ddx * ddx + ddz * ddz;
+            if (e->NeedsRescue() && d2 < NPC_SAFE_DIST * NPC_SAFE_DIST) { blocked = true; break; }
+            if (e->FireDamage() > 0.0f && d2 < 4.0f)                    { blocked = true; break; }
         }
-        // warna fire yahin khatam, unique_ptr usay khud delete kar deta hai
+        if (blocked) continue;
+
+        entities.push_back(std::move(fire));   // malikiyat vector ko de di
+        return;
     }
 }
 
@@ -389,6 +524,7 @@ void Game::MovePlayer(float dt) {
 void Game::DrawPlaying() {
     ParticleSystem::SetCamera(camera);   // shole camera ki taraf mukhatib (billboard)
     BeginMode3D(camera);
+        Scenery::Draw(building);          // zameen, road, darakht, gaadiyan
         building.Draw();
         for (auto& item : items) {
             item->Draw();                      // FirstAidKit ya FireExtinguisher, apni tarah
@@ -419,7 +555,9 @@ void Game::DrawPlaying() {
     // NeedsRescue() se pata chalta hai kaun bachana hai (Game ko NPC class ka pata nahi).
     int totalToRescue = 0;
     int rescued       = 0;
+    int dead          = 0;
     for (const auto& e : entities) {
+        if (e->HasDied()) { dead++; continue; }     // mare hue NPC ab bachane wali ginti mein nahi
         if (e->NeedsRescue()) {
             totalToRescue++;
             if (building.IsInExit(e->GetPosition())) rescued++;
@@ -428,7 +566,7 @@ void Game::DrawPlaying() {
 
     // HUD ko player aur scores sirf parhne ke liye milte hain (const reference).
     // HUD sab se aakhir mein draw hota hai taake dhundh/flash ke upar saaf nazar aaye.
-    hud.Draw(player, scores, timeLeft, holding, rescued, totalToRescue);
+    hud.Draw(player, scores, timeLeft, holding, rescued, totalToRescue, dead);
 
     if (DEBUG_KEYS) {
         DrawText("[DEBUG] H: damage   1: win   2: lose", 10, 70, 18, MAROON);
