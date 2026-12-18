@@ -6,6 +6,7 @@
 // Phase 7: ScoreManager (file I/O), HUD, timer
 // Phase 8: integration: jeet / haar, object ki zindagi
 // Phase 9: awaz (SoundManager), laal flash, aag ke qareeb dhundh
+// Phase 10: PAUSED state (ESC / P)
 #pragma once
 #include "raylib.h"
 #include "Player.h"
@@ -14,11 +15,12 @@
 #include "HUD.h"
 #include "ScoreManager.h"
 #include "SoundManager.h"
+#include "Screens.h"
 #include <vector>
 #include <memory>
 
 // enum class: har state ka naam GameState:: ke saath likhna paray ga (GameState::MENU)
-enum class GameState { MENU, PLAYING, WIN, LOSE };
+enum class GameState { MENU, PLAYING, PAUSED, WIN, LOSE };
 
 class Game {
 private:
@@ -50,6 +52,7 @@ private:
     ScoreManager scores;    // score aur high score (file se load/save, andar se private)
     HUD hud;                // screen par health bar, timer wagairah (sirf drawing)
     float timeLeft;         // baqi waqt (seconds), khatam ho to LOSE
+    LoseReason loseReason = LoseReason::Health;   // Lose screen ke message ke liye
 
     bool skipScreenInput;   // state badalne wale frame mein screen ka input ignore karo
 

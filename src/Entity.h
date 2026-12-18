@@ -29,5 +29,8 @@ public:
     // Phase 8: Game poochta hai "kya tumhe bachana zaroori hai?". Sirf NPC kehta hai true.
     virtual bool NeedsRescue() const { return false; }
 
+    virtual float FireDamage() const { return 0.0f; }
+    virtual void TakeBurn(float) {}
+    virtual bool HasDied() const { return false; }
     Vector3 GetPosition() const { return position; }
 };

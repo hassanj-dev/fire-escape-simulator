@@ -56,15 +56,31 @@ ScreenAction Screens::DrawWin(int score, int highScore, bool newRecord) {
     return ScreenAction::None;
 }
 
-ScreenAction Screens::DrawLose() {
+ScreenAction Screens::DrawLose(LoseReason reason) {
     FillScreen(MAROON);
     DrawCentered("GAME OVER", 100, 56, WHITE);
-    DrawCentered("Health or time khatam ho gaya", 170, 24, LIGHTGRAY);
+    const char* message = (reason == LoseReason::Health) ? "Health khatam!" : "Time khatam!";
+    DrawCentered(message, 170, 24, LIGHTGRAY);
 
     float cx = GetScreenWidth() / 2.0f;
     if (Button({ cx - 100, 260, 200, 50 }, "Retry") || IsKeyPressed(KEY_R))
         return ScreenAction::Retry;
     if (Button({ cx - 100, 330, 200, 50 }, "Main Menu") || IsKeyPressed(KEY_ENTER))
+        return ScreenAction::Menu;
+    return ScreenAction::None;
+}
+
+ScreenAction Screens::DrawPause() {
+    FillScreen({ 0, 0, 0, 150 });                  // aadha kala parda, peechay ki game nazar aati rahe
+    DrawCentered("PAUSED", 140, 56, WHITE);
+    DrawCentered("ESC / P: resume    R: restart    M: menu", 215, 22, LIGHTGRAY);
+
+    float cx = GetScreenWidth() / 2.0f;
+    if (Button({ cx - 100, 280, 200, 50 }, "Resume") || IsKeyPressed(KEY_ESCAPE) || IsKeyPressed(KEY_P))
+        return ScreenAction::Resume;
+    if (Button({ cx - 100, 350, 200, 50 }, "Restart") || IsKeyPressed(KEY_R))
+        return ScreenAction::Retry;
+    if (Button({ cx - 100, 420, 200, 50 }, "Main Menu") || IsKeyPressed(KEY_M))
         return ScreenAction::Menu;
     return ScreenAction::None;
 }

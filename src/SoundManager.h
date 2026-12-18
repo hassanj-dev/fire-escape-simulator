@@ -16,6 +16,7 @@ private:
     bool audioReady;
     bool gameplayRunning;   // alarm/crackle abhi chal rahe hain?
     double lastHurtTime;
+    double hissStopTime = 0.0;
 
 public:
     SoundManager();
