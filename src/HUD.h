@@ -14,7 +14,7 @@ private:
     void DrawHealthBar(const Player& player) const;
     void DrawTimer(float timeLeft) const;
     void DrawInfo(const ScoreManager& scores, const std::string& holdingText) const;
-    void DrawRescued(int rescued, int total) const;
+    void DrawRescued(int rescued, int total, int dead) const;
 
 public:
     // const Player&   : Player ko dekh sakta hai, badal nahi sakta (TakeDamage likhein to error)
@@ -26,5 +26,6 @@ public:
               float timeLeft,
               const std::string& holdingText,
               int rescued,
-              int total) const;
+              int total,
+              int dead = 0) const;
 };

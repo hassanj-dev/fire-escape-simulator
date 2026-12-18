@@ -1,19 +1,5 @@
-﻿# Build
-build/
-*.o
-*.obj
-*.exe
-*.out
-*.dll
-*.a
-*.lib
-
-# Editors
-.vs/
-.vscode/
-*.sln
-*.suo
-
-# Game data
-highscore.txt
 obj/
+*.exe
+*.bak
+.vscode/
+highscore.txt

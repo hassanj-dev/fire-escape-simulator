@@ -65,6 +65,7 @@ void SoundManager::Init() {
 
 void SoundManager::Update(bool gameplay, float nearestFireDist) {
     if (!audioReady) return;
+    if (hasHiss && IsSoundPlaying(hiss) && GetTime() >= hissStopTime) StopSound(hiss);
 
     // Khel shuru hote hi alarm aur crackle chalao, menu/win/lose par band
     if (gameplay && !gameplayRunning) {
@@ -91,7 +92,10 @@ void SoundManager::Update(bool gameplay, float nearestFireDist) {
 }
 
 void SoundManager::PlayHiss() {
-    if (audioReady && hasHiss) PlaySound(hiss);
+    if (!audioReady || !hasHiss) return;
+    StopSound(hiss);
+    PlaySound(hiss);
+    hissStopTime = GetTime() + 0.8;
 }
 
 void SoundManager::PlayStep() {
