@@ -3,32 +3,26 @@
 #   FireEscapeSimulator - raylib C++ Makefile (Windows / w64devkit)
 #
 #   Usage (from the project root, where this file lives):
-#       make              -> build (DEBUG, console visible)
-#       make run          -> build and run
-#       make BUILD_MODE=RELEASE   -> optimized build, console hidden
-#       make clean        -> delete obj/ and the .exe
+#       make                      -> build (DEBUG, console visible)
+#       make run                  -> build and run
+#       make BUILD_MODE=RELEASE   -> optimized, static, console hidden, with icon
+#       make clean                -> delete obj/ and the .exe
 #
-#   (w64devkit ships "make.exe". If "make" is not found, use C:\w64devkit\bin\make.exe)
-#
-#   Project layout expected:
-#       FireEscapeSimulator/
-#       |-- src/*.cpp, src/*.h
-#       |-- assets/
-#       |-- Makefile   <- this file
+#   Needed in project root:  Makefile, icon.rc, icon.ico, src/, assets/
 #
 #**************************************************************************************************
 
 .PHONY: all run clean
 
 # ---------------------------------------------------------------------------------------------
-# PATHS  (change only these two if your folders are different). Use forward slashes!
+# PATHS (use forward slashes!)
 # ---------------------------------------------------------------------------------------------
 PROJECT_NAME   ?= FireEscapeSimulator
 RAYLIB_PATH    ?= C:/raylib/raylib1/raylib
 COMPILER_PATH  ?= C:/w64devkit/bin
 
-# DEBUG  = console window visible (std::cout works), debug symbols
-# RELEASE = optimized, console window hidden
+# DEBUG   = console visible, debug symbols
+# RELEASE = optimized, static (no extra DLLs), console hidden
 BUILD_MODE     ?= DEBUG
 
 # ---------------------------------------------------------------------------------------------
@@ -62,21 +56,22 @@ else
     CXXFLAGS += -s -O2
 endif
 
-# Include paths: our own src/ + raylib headers
 INCLUDE_PATHS = -I. -Isrc -I$(RAYLIB_PATH)/src -I$(RAYLIB_PATH)/src/external
 
-# Library path (libraylib.a lives in raylib/src)
 LDFLAGS = -L. -L$(RAYLIB_PATH)/src
 
-# Libraries
+# ---------------------------------------------------------------------------------------------
+# LIBRARIES / ICON
+# ---------------------------------------------------------------------------------------------
+RES_OBJ =
+
 ifeq ($(PLATFORM_OS),WINDOWS)
     LDLIBS = -lraylib -lopengl32 -lgdi32 -lwinmm
-    # Executable icon/properties resource
-    # (if the build fails because this file is missing, put a # in front of the next line)
-    RES_OBJ = $(RAYLIB_PATH)/src/raylib.rc.data
+    # Icon resource (compiled from icon.rc by windres)
+    RES_OBJ = obj/icon.o
     ifeq ($(BUILD_MODE),RELEASE)
-        # Hide console window in release builds
-        LDFLAGS += -Wl,--subsystem,windows
+        # Hide console + static link so other PCs need no DLLs
+        LDFLAGS += -Wl,--subsystem,windows -static -static-libgcc -static-libstdc++
     endif
 endif
 ifeq ($(PLATFORM_OS),LINUX)
@@ -102,13 +97,17 @@ DEPS = $(OBJS:.o=.d)
 all: $(PROJECT_NAME)$(EXT)
 
 # Link
-$(PROJECT_NAME)$(EXT): $(OBJS)
+$(PROJECT_NAME)$(EXT): $(OBJS) $(RES_OBJ)
 	$(CXX) -o $@ $(OBJS) $(RES_OBJ) $(CXXFLAGS) $(INCLUDE_PATHS) $(LDFLAGS) $(LDLIBS)
 	@echo Build done: $@
 
-# Compile each .cpp into obj/*.o (-MMD -MP tracks header changes)
+# Compile each .cpp into obj/*.o
 $(OBJ_DIR)/%.o: $(SRC_DIR)/%.cpp | $(OBJ_DIR)
 	$(CXX) -c $< -o $@ $(CXXFLAGS) $(INCLUDE_PATHS) -MMD -MP
+
+# Compile the icon resource
+$(OBJ_DIR)/icon.o: icon.rc icon.ico | $(OBJ_DIR)
+	windres icon.rc -O coff -o $@
 
 # Create obj folder if missing
 $(OBJ_DIR):
@@ -123,5 +122,4 @@ clean:
 	-rm -rf $(OBJ_DIR) $(PROJECT_NAME)$(EXT)
 	@echo Cleaning done
 
-# Include auto-generated header dependencies
 -include $(DEPS)
