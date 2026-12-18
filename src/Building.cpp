@@ -1,8 +1,12 @@
 // Building.cpp
 #include "Building.h"
 #include "rlgl.h"
+#include "raymath.h"
+#include "StaticModel.h"
 #include <fstream>
 #include <algorithm>
+#include <cmath>
+#include <queue>
 
 static const float TILE_SIZE   = 2.0f;   // naqshe ka ek khana = 2 x 2 unit (player 1 unit chaura hai, darwaza 2 unit)
 static const float WALL_HEIGHT = 3.0f;   // deewar ki unchai
@@ -34,23 +38,54 @@ static void DrawTopQuad(Texture2D tex, float x0, float x1, float z0, float z1, f
     rlSetTexture(0);
 }
 
-// Khadi deewar ki ek taraf: neeche ke do kone (xa,za) aur (xb,zb), unchai h
-static void DrawSideQuad(Texture2D tex, float xa, float za, float xb, float zb,
-                         float y0, float h, float ru, float rv, Color c)
+// Mesh mein ek chaukor (4 kone, 2 triangle) jorta hai. p = kone (ulti ghari ki simt), uv = texture ke kone
+static void AddQuad(Mesh& m, int& q, const Vector3 (&p)[4], const Vector2 (&uv)[4], Vector3 n, Color c)
 {
-    rlSetTexture(tex.id);
-    rlBegin(RL_QUADS);
-        rlColor4ub(c.r, c.g, c.b, c.a);
-        rlTexCoord2f(0.0f, 0.0f); rlVertex3f(xa, y0,     za);
-        rlTexCoord2f(ru,   0.0f); rlVertex3f(xb, y0,     zb);
-        rlTexCoord2f(ru,   rv);   rlVertex3f(xb, y0 + h, zb);
-        rlTexCoord2f(0.0f, rv);   rlVertex3f(xa, y0 + h, za);
-    rlEnd();
-    rlSetTexture(0);
+    const int v = q * 4;                    // is chaukor ka pehla vertex
+    for (int i = 0; i < 4; i++) {
+        m.vertices[(v + i) * 3 + 0] = p[i].x;
+        m.vertices[(v + i) * 3 + 1] = p[i].y;
+        m.vertices[(v + i) * 3 + 2] = p[i].z;
+        m.normals[(v + i) * 3 + 0]  = n.x;
+        m.normals[(v + i) * 3 + 1]  = n.y;
+        m.normals[(v + i) * 3 + 2]  = n.z;
+        m.texcoords[(v + i) * 2 + 0] = uv[i].x;
+        m.texcoords[(v + i) * 2 + 1] = uv[i].y;
+        m.colors[(v + i) * 4 + 0] = c.r;
+        m.colors[(v + i) * 4 + 1] = c.g;
+        m.colors[(v + i) * 4 + 2] = c.b;
+        m.colors[(v + i) * 4 + 3] = c.a;
+    }
+    const int order[6] = { 0, 1, 2, 0, 2, 3 };
+    for (int i = 0; i < 6; i++) m.indices[q * 6 + i] = (unsigned short)(v + order[i]);
+    q++;
+}
+
+// Ek deewar ki 5 satah (4 taraf + upar). Neeche wali nazar nahi aati.
+static void AddWallToMesh(Mesh& m, int& q, const BoundingBox& w)
+{
+    const float x0 = w.min.x, x1 = w.max.x, y0 = w.min.y, y1 = w.max.y, z0 = w.min.z, z1 = w.max.z;
+    const float ru = (x1 - x0) / TEX_WORLD;
+    const float rd = (z1 - z0) / TEX_WORLD;
+    const float rv = (y1 - y0) / TEX_WORLD;
+
+    const Vector2 uvX[4] = { {0, 0}, {ru, 0}, {ru, rv}, {0, rv} };
+    const Vector2 uvZ[4] = { {0, 0}, {rd, 0}, {rd, rv}, {0, rv} };
+
+    AddQuad(m, q, { {x0, y0, z1}, {x1, y0, z1}, {x1, y1, z1}, {x0, y1, z1} }, uvX, {0, 0, 1},  WHITE);  // south
+    AddQuad(m, q, { {x1, y0, z0}, {x0, y0, z0}, {x0, y1, z0}, {x1, y1, z0} }, uvX, {0, 0, -1}, WHITE);  // north
+    AddQuad(m, q, { {x1, y0, z1}, {x1, y0, z0}, {x1, y1, z0}, {x1, y1, z1} }, uvZ, {1, 0, 0},  WHITE);  // east
+    AddQuad(m, q, { {x0, y0, z0}, {x0, y0, z1}, {x0, y1, z1}, {x0, y1, z0} }, uvZ, {-1, 0, 0}, WHITE);  // west
+
+    // Upar wali sath (camera upar se dekhta hai), thori gehri
+    const Vector2 uvTop[4] = { {0, rd}, {0, 0}, {ru, 0}, {ru, rd} };
+    AddQuad(m, q, { {x0, y1, z0}, {x0, y1, z1}, {x1, y1, z1}, {x1, y1, z0} }, uvTop, {0, 1, 0},
+            { 190, 190, 190, 255 });
 }
 
 Building::Building()
-    : wallTex{}, floorTex{}, texturesTried(false), wallTexLoaded(false), floorTexLoaded(false)
+    : wallTex{}, floorTex{}, texturesTried(false), wallTexLoaded(false), floorTexLoaded(false),
+      wallMaterial{}, meshesBuilt(false)
 {
     Clear();
     if (LoadFromFile("level1.txt"))    return;
@@ -61,12 +96,17 @@ Building::Building()
 }
 
 void Building::Clear() {
+    UnloadWallMeshes();                     // naya naqsha = purane mesh bekaar
     walls.clear();
+    wallRows.clear();
     npcStarts.clear();
     fireStarts.clear();
     medkitStarts.clear();
     extinguisherStarts.clear();
     floorTiles.clear();
+    navBlocked.clear();
+    navCols = 0;
+    navRows = 0;
 
     floorCenter = {0.0f, -0.1f, 0.0f};
     floorSize   = {20.0f, 0.2f, 20.0f};
@@ -122,7 +162,7 @@ bool Building::LoadFromFile(const std::string& path) {
                 while (c < cols && rows[r][c] == '#') c++;
                 float left  = (float)start * T - originX;
                 float right = (float)c * T - originX;
-                AddWall({ (left + right) / 2.0f, H / 2.0f, z }, { right - left, H, T });
+                AddWall({ (left + right) / 2.0f, H / 2.0f, z }, { right - left, H, T }, (int)r);
                 continue;
             }
 
@@ -174,9 +214,14 @@ bool Building::LoadFromFile(const std::string& path) {
     exitZone.min = { exitMinX, 0.0f, exitMinZ };
     exitZone.max = { exitMaxX, 0.1f, exitMaxZ };
 
+    BuildNavGrid();
+
     TraceLog(LOG_INFO, "Naqsha load hua: %s (%d x %d khane)", path.c_str(), (int)cols, (int)rows.size());
     return true;
 }
+
+// Purane naqshe mein khane 1 unit ke hain: z se row number
+static int FallbackRow(float z) { return (int)std::floor(z + 10.0f); }
 
 // Purana 20 x 20 ka naqsha, sirf tab jab level1.txt na mile
 void Building::BuildFallback() {
@@ -190,12 +235,12 @@ void Building::BuildFallback() {
     const float T = 0.5f;
     const float y = H / 2.0f;
 
-    AddWall({ 0.0f, y, -10.0f}, {20.5f, H, T});    // north
-    AddWall({ 0.0f, y,  10.0f}, {20.5f, H, T});    // south
-    AddWall({-10.0f, y,  0.0f}, {T, H, 20.0f});    // west
-    AddWall({ 10.0f, y,  0.0f}, {T, H, 20.0f});    // east
-    AddWall({-3.5f, y, -3.0f}, {13.0f, H, T});
-    AddWall({ 4.0f, y,  6.0f}, {T, H, 8.0f});
+    AddWall({ 0.0f, y, -10.0f}, {20.5f, H, T}, FallbackRow(-10.0f));    // north
+    AddWall({ 0.0f, y,  10.0f}, {20.5f, H, T}, FallbackRow(10.0f));    // south
+    AddWall({-10.0f, y,  0.0f}, {T, H, 20.0f}, FallbackRow(0.0f));    // west
+    AddWall({ 10.0f, y,  0.0f}, {T, H, 20.0f}, FallbackRow(0.0f));    // east
+    AddWall({-3.5f, y, -3.0f}, {13.0f, H, T}, FallbackRow(-3.0f));
+    AddWall({ 4.0f, y,  6.0f}, {T, H, 8.0f}, FallbackRow(6.0f));
 
     exitZone.min = { -9.75f, 0.0f, 6.75f };
     exitZone.max = { -6.75f, 0.1f, 9.75f };
@@ -213,13 +258,66 @@ void Building::BuildFallback() {
             floorTiles.push_back({ (float)x, 0.0f, (float)z });
         }
     }
+
+    BuildNavGrid();
 }
 
-void Building::AddWall(Vector3 center, Vector3 size) {
+void Building::AddWall(Vector3 center, Vector3 size, int row) {
     BoundingBox box;
     box.min = { center.x - size.x / 2.0f, center.y - size.y / 2.0f, center.z - size.z / 2.0f };
     box.max = { center.x + size.x / 2.0f, center.y + size.y / 2.0f, center.z + size.z / 2.0f };
     walls.push_back(box);
+    wallRows.push_back(row);
+}
+
+// Har map row ki saari deewarein ek alag mesh mein. rowMeshes[r] = row r.
+// Jis row mein deewar nahi, uska mesh khali rehta hai (vertexCount = 0).
+void Building::EnsureWallMeshes() const {
+    if (meshesBuilt || !wallTexLoaded) return;
+    meshesBuilt = true;
+
+    int rowCount = 0;
+    for (int r : wallRows) rowCount = std::max(rowCount, r + 1);
+    rowMeshes.assign((size_t)rowCount, Mesh{});
+
+    int built = 0;
+    for (int r = 0; r < rowCount; r++) {
+        const int count = (int)std::count(wallRows.begin(), wallRows.end(), r);
+        if (count == 0) continue;
+
+        Mesh& m = rowMeshes[(size_t)r];
+        m.vertexCount   = count * 5 * 4;
+        m.triangleCount = count * 5 * 2;
+        m.vertices  = (float*)MemAlloc(m.vertexCount * 3 * sizeof(float));
+        m.normals   = (float*)MemAlloc(m.vertexCount * 3 * sizeof(float));
+        m.texcoords = (float*)MemAlloc(m.vertexCount * 2 * sizeof(float));
+        m.colors    = (unsigned char*)MemAlloc(m.vertexCount * 4);
+        m.indices   = (unsigned short*)MemAlloc(m.triangleCount * 3 * sizeof(unsigned short));
+
+        int q = 0;
+        for (size_t i = 0; i < walls.size(); i++) {
+            if (wallRows[i] == r) AddWallToMesh(m, q, walls[i]);
+        }
+        UploadMesh(&m, false);              // GPU par bhejo (false = baad mein badlega nahi)
+        built++;
+    }
+
+    wallMaterial = LoadMaterialDefault();
+    wallMaterial.maps[MATERIAL_MAP_DIFFUSE].texture = wallTex;
+
+    TraceLog(LOG_INFO, "Wall meshes: %d (rows: %d, walls: %d)", built, rowCount, (int)walls.size());
+}
+
+void Building::UnloadWallMeshes() {
+    if (meshesBuilt && IsWindowReady()) {
+        for (Mesh& m : rowMeshes) {
+            if (m.vertexCount > 0) UnloadMesh(m);
+        }
+        MemFree(wallMaterial.maps);         // UnloadMaterial nahi: wo wallTex ko bhi unload kar deta
+    }
+    rowMeshes.clear();
+    wallMaterial = Material{};
+    meshesBuilt  = false;
 }
 
 // Pehli dafa draw par textures load hoti hain (tab window khuli hoti hai). File na ho to rang istemal hota hai.
@@ -227,26 +325,32 @@ void Building::EnsureTextures() const {
     if (texturesTried) return;
     texturesTried = true;
 
-    std::string p = FindImage("wall");
+    // Task 13: nayi texture pehle, na mile to purani (wall.png / floor.png)
+    std::string p = FindImage("wall_concrete");
+    if (p.empty()) p = FindImage("wall");
     if (!p.empty()) {
         wallTex = LoadTexture(p.c_str());
         SetTextureWrap(wallTex, TEXTURE_WRAP_REPEAT);       // texture dohrane ke liye zaroori
         SetTextureFilter(wallTex, TEXTURE_FILTER_BILINEAR);
         wallTexLoaded = (wallTex.id != 0);
+        TraceLog(LOG_INFO, "Wall texture: %s", p.c_str());
     }
 
-    p = FindImage("floor");
+    p = FindImage("floor_wood");
+    if (p.empty()) p = FindImage("floor");
     if (!p.empty()) {
         floorTex = LoadTexture(p.c_str());
         SetTextureWrap(floorTex, TEXTURE_WRAP_REPEAT);
         SetTextureFilter(floorTex, TEXTURE_FILTER_BILINEAR);
         floorTexLoaded = (floorTex.id != 0);
+        TraceLog(LOG_INFO, "Floor texture: %s", p.c_str());
     }
 
     TraceLog(LOG_INFO, "Textures: wall=%d floor=%d", wallTexLoaded, floorTexLoaded);
 }
 
 void Building::UnloadTextures() {
+    UnloadWallMeshes();
     if (IsWindowReady()) {
         if (wallTexLoaded)  UnloadTexture(wallTex);
         if (floorTexLoaded) UnloadTexture(floorTex);
@@ -258,6 +362,7 @@ void Building::UnloadTextures() {
 
 void Building::Draw() const {
     EnsureTextures();
+    EnsureWallMeshes();
 
     float halfW = floorSize.x / 2.0f;
     float halfD = floorSize.z / 2.0f;
@@ -286,30 +391,42 @@ void Building::Draw() const {
     DrawCube(exitCenter, exitW, 0.06f, exitD, GREEN);
     DrawCubeWires(exitCenter, exitW, 0.06f, exitD, DARKGREEN);
 
+    Vector3 signPos = { exitCenter.x, 2.3f, exitCenter.z };
+
+    // Agar exit bahar ki deewar mein darwaza hai to hara raasta bahar road tak jata hai
+    if (!walls.empty()) {
+        float minX = 1e9f, maxX = -1e9f, minZ = 1e9f, maxZ = -1e9f;
+        for (const BoundingBox& w : walls) {
+            minX = std::min(minX, w.min.x); maxX = std::max(maxX, w.max.x);
+            minZ = std::min(minZ, w.min.z); maxZ = std::max(maxZ, w.max.z);
+        }
+        const float PATH_LEN = 4.0f;
+        const Color pathColor = { 40, 190, 90, 255 };
+        const float eps = 0.1f;
+        if (exitZone.max.z >= maxZ - eps) {          // south darwaza
+            DrawCube({ exitCenter.x, 0.03f, maxZ + PATH_LEN / 2.0f }, exitW, 0.06f, PATH_LEN, pathColor);
+            signPos.z = maxZ - 0.3f;
+        } else if (exitZone.min.z <= minZ + eps) {   // north
+            DrawCube({ exitCenter.x, 0.03f, minZ - PATH_LEN / 2.0f }, exitW, 0.06f, PATH_LEN, pathColor);
+            signPos.z = minZ + 0.3f;
+        } else if (exitZone.max.x >= maxX - eps) {   // east
+            DrawCube({ maxX + PATH_LEN / 2.0f, 0.03f, exitCenter.z }, PATH_LEN, 0.06f, exitD, pathColor);
+            signPos.x = maxX - 0.3f;
+        } else if (exitZone.min.x <= minX + eps) {   // west
+            DrawCube({ minX - PATH_LEN / 2.0f, 0.03f, exitCenter.z }, PATH_LEN, 0.06f, exitD, pathColor);
+            signPos.x = minX + 0.3f;
+        }
+    }
+
+    // Task 20: exit ka board deewar ki unchai ke andar, exit ke upar
+    StaticModel::Draw("assets/models/exit_sign.glb", signPos, 0.9f);
+
     // Deewarein
     if (wallTexLoaded) {
-        // Pehle jama kiya hua kaam draw karo, phir culling band (taake kisi bhi taraf se nazar aaye)
-        rlDrawRenderBatchActive();
-        rlDisableBackfaceCulling();
-
-        for (const BoundingBox& w : walls) {
-            float sx = w.max.x - w.min.x;
-            float sz = w.max.z - w.min.z;
-            float h  = w.max.y - w.min.y;
-            float rv = h / TEX_WORLD;
-
-            DrawSideQuad(wallTex, w.min.x, w.max.z, w.max.x, w.max.z, w.min.y, h, sx / TEX_WORLD, rv, WHITE);  // south
-            DrawSideQuad(wallTex, w.max.x, w.min.z, w.min.x, w.min.z, w.min.y, h, sx / TEX_WORLD, rv, WHITE);  // north
-            DrawSideQuad(wallTex, w.max.x, w.max.z, w.max.x, w.min.z, w.min.y, h, sz / TEX_WORLD, rv, WHITE);  // east
-            DrawSideQuad(wallTex, w.min.x, w.min.z, w.min.x, w.max.z, w.min.y, h, sz / TEX_WORLD, rv, WHITE);  // west
-
-            // Upar wali sath (camera upar se dekhta hai), thori gehri
-            DrawTopQuad(wallTex, w.min.x, w.max.x, w.min.z, w.max.z, w.max.y,
-                        sx / TEX_WORLD, sz / TEX_WORLD, { 190, 190, 190, 255 });
+        // Har row ka mesh alag draw hota hai (vertices pehle se duniya ki jagah par hain)
+        for (const Mesh& m : rowMeshes) {
+            if (m.vertexCount > 0) DrawMesh(m, wallMaterial, MatrixIdentity());
         }
-
-        rlDrawRenderBatchActive();
-        rlEnableBackfaceCulling();
     } else {
         // Deewarein: BoundingBox se wapas center aur size nikaal kar draw
         for (const BoundingBox& w : walls) {
@@ -332,10 +449,151 @@ bool Building::CollidesWithWall(const BoundingBox& box) const {
     return false;
 }
 
+// Lakeer (from -> to) ek deewar ke dabbe (x-z) se guzarti hai? "Slab" tareeqa:
+// har axis par dekho lakeer dabbe mein kab dakhil aur kab bahar hoti hai.
+static bool SegmentHitsBoxXZ(float fx, float fz, float dx, float dz, const BoundingBox& b) {
+    float tmin = 0.0f, tmax = 1.0f;
+
+    if (std::fabs(dx) < 1e-6f) {
+        if (fx < b.min.x || fx > b.max.x) return false;      // x par samanay chalti hai, dabbe ke bahar
+    } else {
+        float t1 = (b.min.x - fx) / dx;
+        float t2 = (b.max.x - fx) / dx;
+        if (t1 > t2) std::swap(t1, t2);
+        tmin = std::max(tmin, t1);
+        tmax = std::min(tmax, t2);
+        if (tmin > tmax) return false;
+    }
+
+    if (std::fabs(dz) < 1e-6f) {
+        if (fz < b.min.z || fz > b.max.z) return false;
+    } else {
+        float t1 = (b.min.z - fz) / dz;
+        float t2 = (b.max.z - fz) / dz;
+        if (t1 > t2) std::swap(t1, t2);
+        tmin = std::max(tmin, t1);
+        tmax = std::min(tmax, t2);
+        if (tmin > tmax) return false;
+    }
+    return true;
+}
+
+bool Building::HasLineOfSight(Vector3 from, Vector3 to) const {
+    float dx = to.x - from.x;
+    float dz = to.z - from.z;
+    for (const BoundingBox& w : walls) {
+        if (SegmentHitsBoxXZ(from.x, from.z, dx, dz, w)) return false;   // deewar beech mein
+    }
+    return true;
+}
+
+// ---------------------------------------------------------------------
+// Navigation grid + BFS (Phase 10)
+// ---------------------------------------------------------------------
+
+// Zameen ko khanon mein baanto. Jis khane mein deewar aaye wo band.
+// Khane ko thora sa chhota (shrink) lete hain, warna deewar ke saath chhute huye khane bhi band ho jate.
+void Building::BuildNavGrid() {
+    navStep    = gridStep;
+    navCols    = (int)std::lround(floorSize.x / navStep);
+    navRows    = (int)std::lround(floorSize.z / navStep);
+    navOriginX = -floorSize.x / 2.0f;
+    navOriginZ = -floorSize.z / 2.0f;
+    navBlocked.assign((size_t)navCols * (size_t)navRows, 0);
+
+    const float shrink = 0.1f;
+    for (int r = 0; r < navRows; r++) {
+        for (int c = 0; c < navCols; c++) {
+            float x0 = navOriginX + (float)c * navStep;
+            float z0 = navOriginZ + (float)r * navStep;
+            BoundingBox tile;
+            tile.min = { x0 + shrink,           0.1f, z0 + shrink };
+            tile.max = { x0 + navStep - shrink, 2.0f, z0 + navStep - shrink };
+            navBlocked[(size_t)r * navCols + c] = CollidesWithWall(tile) ? 1 : 0;
+        }
+    }
+}
+
+bool Building::NavBlocked(int c, int r) const {
+    if (c < 0 || r < 0 || c >= navCols || r >= navRows) return true;   // bahar = deewar
+    return navBlocked[(size_t)r * navCols + c] != 0;
+}
+
+bool Building::WorldToCell(Vector3 p, int& c, int& r) const {
+    if (navCols <= 0 || navRows <= 0) return false;
+    c = (int)std::floor((p.x - navOriginX) / navStep);
+    r = (int)std::floor((p.z - navOriginZ) / navStep);
+    return c >= 0 && r >= 0 && c < navCols && r < navRows;
+}
+
+// BFS (breadth-first search): start khane se lehron ki tarah phailta hai, jo khana pehle goal tak
+// pohanche wahi sab se kam qadmon ka raasta hai. 8 simtein, lekin kone kaat kar (deewar ke kone se
+// ragadte huye) tirchha nahi jata.
+std::vector<Vector3> Building::FindPath(Vector3 from, Vector3 to) const {
+    std::vector<Vector3> result;
+
+    int sc, sr, gc, gr;
+    if (!WorldToCell(from, sc, sr) || !WorldToCell(to, gc, gr)) return result;
+    if (NavBlocked(gc, gr)) return result;                        // goal deewar mein
+    if (sc == gc && sr == gr) { result.push_back(to); return result; }   // ek hi khana: seedha jao
+
+    const int startIdx = sr * navCols + sc;     // start band ho (deewar se chipka) tab bhi theek: wahan se nikal jata hai
+    const int goalIdx  = gr * navCols + gc;
+
+    std::vector<int>  parent((size_t)navCols * navRows, -1);
+    std::vector<char> visited((size_t)navCols * navRows, 0);
+    std::queue<int>   q;
+    visited[startIdx] = 1;
+    q.push(startIdx);
+
+    static const int DC[8] = { 1, -1, 0, 0,  1,  1, -1, -1 };
+    static const int DR[8] = { 0,  0, 1, -1, 1, -1,  1, -1 };
+
+    bool found = false;
+    while (!q.empty() && !found) {
+        int cur = q.front();
+        q.pop();
+        int cc = cur % navCols;
+        int cr = cur / navCols;
+
+        for (int i = 0; i < 8; i++) {
+            int nc = cc + DC[i];
+            int nr = cr + DR[i];
+            if (NavBlocked(nc, nr)) continue;
+            // Tirchhe qadam mein dono saath wale khane khule hone chahiye (kona na katay)
+            if (i >= 4 && (NavBlocked(cc + DC[i], cr) || NavBlocked(cc, cr + DR[i]))) continue;
+
+            int ni = nr * navCols + nc;
+            if (visited[ni]) continue;
+            visited[ni] = 1;
+            parent[ni]  = cur;
+            if (ni == goalIdx) { found = true; break; }
+            q.push(ni);
+        }
+    }
+    if (!found) return result;
+
+    // Goal se start tak parent ke zariye wapas, phir ulta kar do
+    std::vector<int> cells;
+    for (int i = goalIdx; i != startIdx; i = parent[i]) cells.push_back(i);
+    std::reverse(cells.begin(), cells.end());
+
+    for (int idx : cells) {
+        int c = idx % navCols;
+        int r = idx / navCols;
+        result.push_back({ navOriginX + ((float)c + 0.5f) * navStep, to.y,
+                           navOriginZ + ((float)r + 0.5f) * navStep });
+    }
+    result.back() = to;     // aakhri point khane ka center nahi, asal jagah
+    return result;
+}
+
 bool Building::IsInExit(Vector3 pos) const {
     return pos.x >= exitZone.min.x && pos.x <= exitZone.max.x &&
            pos.z >= exitZone.min.z && pos.z <= exitZone.max.z;
 }
+
+const BoundingBox& Building::GetExitZone() const { return exitZone; }
 
 const std::vector<BoundingBox>& Building::GetWalls() const { return walls; }
 
